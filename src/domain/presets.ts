@@ -1,4 +1,4 @@
-import type { AcMode, ApplianceType, TimeRange } from "../engine";
+import type { AcMode, ApplianceType, HeatSourceKind, TimeRange } from "../engine";
 
 export interface AppliancePreset {
   type: ApplianceType;
@@ -28,7 +28,7 @@ export const PRESETS: readonly AppliancePreset[] = [
   },
   {
     type: "boiler",
-    label: "Electric water boiler",
+    label: "Water boiler",
     powerW: 2000,
     standbyW: 0,
     schedule: [{ start: "06:00", end: "07:30" }],
@@ -82,7 +82,7 @@ export const PRESETS: readonly AppliancePreset[] = [
   },
   {
     type: "floor_heating",
-    label: "Electric floor heating",
+    label: "Floor heating",
     powerW: 1000,
     standbyW: 0,
     schedule: [{ start: "00:00", end: "24:00" }],
@@ -90,7 +90,7 @@ export const PRESETS: readonly AppliancePreset[] = [
   },
   {
     type: "heater",
-    label: "Electric radiator",
+    label: "Radiator",
     powerW: 1500,
     standbyW: 0,
     schedule: [{ start: "00:00", end: "24:00" }],
@@ -102,6 +102,14 @@ export const PRESETS: readonly AppliancePreset[] = [
     powerW: 2000,
     standbyW: 0,
     schedule: [{ start: "00:00", end: "24:00" }],
+    thermostat: true,
+  },
+  {
+    type: "wood_stove",
+    label: "Wood stove / fireplace",
+    powerW: 5000,
+    standbyW: 0,
+    schedule: [{ start: "17:00", end: "22:00" }],
     thermostat: true,
   },
   {
@@ -123,7 +131,8 @@ export const TYPE_LABELS: Record<ApplianceType, string> = {
   tv: "TV",
   lighting: "Lights",
   floor_heating: "Floor heating",
-  heater: "Electric radiator",
+  heater: "Radiator",
+  wood_stove: "Wood stove",
   garage_heater: "Garage heater",
   other: "Other",
 };
@@ -131,3 +140,12 @@ export const TYPE_LABELS: Record<ApplianceType, string> = {
 export function presetFor(type: ApplianceType): AppliancePreset {
   return PRESETS.find((p) => p.type === type) ?? PRESETS[PRESETS.length - 1];
 }
+
+export const SOURCE_LABELS: Record<HeatSourceKind, string> = {
+  gas: "Gas boiler",
+  oil: "Oil boiler",
+  pellets: "Pellet boiler",
+  wood: "Wood",
+  district: "District heating",
+  heat_pump: "Heat pump",
+};

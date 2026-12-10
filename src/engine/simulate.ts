@@ -1,9 +1,11 @@
 import { DEFAULT_DAYS_PER_MONTH, energyCost, monthlyFromDaily, wattMinutesToKWh } from "./cost";
 import { outdoorCurve } from "./climate";
-import { availableHeatW, heatDemandW, simulateHeatDay } from "./heat";
-import { isClimateAppliance } from "./heatSources";
+import { availableCoolW, availableHeatW, heatDemandW, simulateHeatDay } from "./heat";
+import { energyPerWatt, fuelCost, sourceOf, unitKWh } from "./fuels";
+import { sunDay } from "./sun";
+import { isClimateAppliance } from "./applianceHeat";
 import { MINUTES_PER_DAY, scheduleMask } from "./time";
-import type { Appliance, ApplianceResult, DayResult, Project, RoomResult } from "./types";
+import type { Appliance, ApplianceResult, DayResult, HeatSourceKind, Project, RoomResult } from "./types";
 
 export interface SimulationOptions {
   /** Days per month for the monthly estimate. Default 30. */
@@ -11,16 +13,18 @@ export interface SimulationOptions {
 }
 
 /**
- * Power of one appliance for every minute of the day, in watts:
+ * Electric power of one appliance for every minute of the day, in watts:
  * powerW while its schedule says on, standbyW otherwise. With a thermostat,
  * `duty` says for each minute which share of the time (0-1) it is really on.
+ * `electricShare` is the electricity per watt of powerW (0 for a gas radiator).
  */
-export function applianceProfile(appliance: Appliance, duty?: readonly number[]): number[] {
-  if (duty) return duty.map((share) => share * appliance.powerW + (1 - share) * appliance.standbyW);
+export function applianceProfile(appliance: Appliance, duty?: readonly number[], electricShare = 1): number[] {
+  const onW = appliance.powerW * electricShare;
+  if (duty) return duty.map((share) => share * onW + (1 - share) * appliance.standbyW);
   const mask = scheduleMask(appliance.schedule);
   const profile = new Array<number>(MINUTES_PER_DAY);
   for (let minute = 0; minute < MINUTES_PER_DAY; minute++) {
-    profile[minute] = mask[minute] ? appliance.powerW : appliance.standbyW;
+    profile[minute] = mask[minute] ? onW : appliance.standbyW;
   }
   return profile;
 }
@@ -46,7 +50,7 @@ export function sumSeries(series: readonly (readonly number[])[]): number[] {
  * per appliance, per room and for the whole house. Pure: no I/O, no UI.
  */
 export function simulateDay(project: Project, options: SimulationOptions = {}): DayResult {
-  const { tariff, house, climate } = project;
+  const { tariff, house, climate, options: include } = project;
   const daysPerMonth = options.daysPerMonth ?? DEFAULT_DAYS_PER_MONTH;
 
   const appliances: ApplianceResult[] = [];
@@ -54,24 +58,42 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
 
   // Room temperatures come first: they decide how much thermostat heaters run.
   const outsideC = outdoorCurve(climate);
-  const heatDay = simulateHeatDay(house, outsideC, climate.groundC);
+  const heatDay = simulateHeatDay(house, outsideC, climate.groundC, {
+    sun: include.sun ? sunDay(climate) : undefined,
+    people: include.people,
+  });
   const demand = heatDemandW(house, Math.min(...outsideC), climate.groundC);
   const worstCaseW = new Array<number>(MINUTES_PER_DAY).fill(0);
   let heatingKWh = 0;
+  const fuelKWhByKind = new Map<HeatSourceKind, number>();
 
   for (const floor of house.floors) {
     for (const room of floor.rooms) {
       let roomKWh = 0;
       let roomHeatingKWh = 0;
+      let roomFuelKWh = 0;
+      let roomHeatingFuelKWh = 0;
+      let roomCost = 0;
       for (const appliance of room.appliances) {
         const duty = heatDay.duty.get(appliance.id);
-        const profileW = applianceProfile(appliance, duty);
+        const source = sourceOf(appliance, house.heatSources);
+        const use = energyPerWatt(source);
+        const profileW = applianceProfile(appliance, duty, use.electric);
         const kWh = profileEnergyKWh(profileW);
-        const onMinutes = (duty ?? Array.from(scheduleMask(appliance.schedule))).reduce((sum, on) => sum + on, 0);
+        const share = duty ?? Array.from(scheduleMask(appliance.schedule));
+        const onMinutes = share.reduce((sum, on) => sum + on, 0);
+        const fuelKWh = wattMinutesToKWh(onMinutes * appliance.powerW * use.fuel);
+        const cost = energyCost(kWh, tariff) + (source && fuelKWh > 0 ? fuelCost(fuelKWh, source) : 0);
+        if (source && source.kind !== "heat_pump") fuelKWhByKind.set(source.kind, (fuelKWhByKind.get(source.kind) ?? 0) + fuelKWh);
         roomKWh += kWh;
-        if (isClimateAppliance(appliance.type)) roomHeatingKWh += kWh;
+        roomFuelKWh += fuelKWh;
+        roomCost += cost;
+        if (isClimateAppliance(appliance.type)) {
+          roomHeatingKWh += kWh;
+          roomHeatingFuelKWh += fuelKWh;
+        }
         profileW.forEach((watts, minute) => {
-          worstCaseW[minute] += duty && duty[minute] > 0 ? appliance.powerW : watts;
+          worstCaseW[minute] += duty && duty[minute] > 0 ? appliance.powerW * use.electric : watts;
         });
         appliances.push({
           id: appliance.id,
@@ -80,8 +102,11 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
           roomId: room.id,
           floorId: floor.id,
           onMinutes,
+          ...(source && { source: source.kind }),
           kWh,
-          cost: energyCost(kWh, tariff),
+          fuelKWh,
+          cost,
+          share,
           profileW,
         });
       }
@@ -93,15 +118,20 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
         floorId: floor.id,
         floorName: floor.name,
         kWh: roomKWh,
-        cost: energyCost(roomKWh, tariff),
+        fuelKWh: roomFuelKWh,
+        cost: roomCost,
         heat: {
           targetTempC: room.targetTempC,
           tempC,
+          ...(heatDay.floorTempC.has(room.id) && { floorTempC: heatDay.floorTempC.get(room.id) }),
           minC: Math.min(...tempC),
           maxC: Math.max(...tempC),
           heatingKWh: roomHeatingKWh,
+          heatingFuelKWh: roomHeatingFuelKWh,
+          gains: heatDay.gains.get(room.id)!,
           neededHeatW: demand.get(room.id)!,
           availableHeatW: availableHeatW(room),
+          availableCoolW: availableCoolW(room),
         },
       });
     }
@@ -111,7 +141,14 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
   // added, they contribute further (signed) series to this sum.
   const totalW = sumSeries(appliances.map((a) => a.profileW));
   const totalKWh = profileEnergyKWh(totalW);
-  const dailyCost = energyCost(totalKWh, tariff);
+  const electricityCost = energyCost(totalKWh, tariff);
+  const fuels = house.heatSources
+    .filter((s) => s.kind !== "heat_pump")
+    .map((s) => {
+      const kWh = fuelKWhByKind.get(s.kind) ?? 0;
+      return { kind: s.kind, kWh, amount: kWh / unitKWh(s), unit: s.unit, cost: fuelCost(kWh, s) };
+    });
+  const dailyCost = electricityCost + fuels.reduce((sum, f) => sum + f.cost, 0);
 
   let peakW = 0;
   let peakMinute = 0;
@@ -128,6 +165,8 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
     appliances,
     rooms,
     totalKWh,
+    fuels,
+    electricityCost,
     heatingKWh,
     peakW,
     peakMinute,

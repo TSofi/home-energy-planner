@@ -15,6 +15,9 @@ interface Props {
   /** Marks on the time axis, in hours. */
   hourTicks: number[];
   formatMinute: (minute: number) => string;
+  /** Marks a time, and reports clicks on the chart. */
+  cursorMinute?: number;
+  onPick?: (minute: number) => void;
 }
 
 const WIDTH = 900;
@@ -24,7 +27,7 @@ const PLOT_W = WIDTH - PAD.left - PAD.right;
 const PLOT_H = HEIGHT - PAD.top - PAD.bottom;
 
 /** Temperatures over time as lines, with a crosshair that shows all values. */
-export function TemperatureChart({ title, series, minutes, hourTicks, formatMinute }: Props) {
+export function TemperatureChart({ title, series, minutes, hourTicks, formatMinute, cursorMinute, onPick }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const count = series[0].values.length;
   const all = series.flatMap((s) => s.values);
@@ -81,6 +84,15 @@ export function TemperatureChart({ title, series, minutes, hourTicks, formatMinu
           {series.map((s) => (
             <path key={s.label} className={`temp-line series-${s.kind}`} d={path(s.values)} />
           ))}
+          {cursorMinute !== undefined && (
+            <line
+              className="time-cursor"
+              x1={PAD.left + (cursorMinute / minutes) * PLOT_W}
+              x2={PAD.left + (cursorMinute / minutes) * PLOT_W}
+              y1={PAD.top}
+              y2={PAD.top + PLOT_H}
+            />
+          )}
           {hover !== null && (
             <g pointerEvents="none">
               <line className="crosshair" x1={hoverX} x2={hoverX} y1={PAD.top} y2={PAD.top + PLOT_H} />
@@ -94,6 +106,7 @@ export function TemperatureChart({ title, series, minutes, hourTicks, formatMinu
             height={PLOT_H}
             fill="transparent"
             onPointerMove={onPointerMove}
+            onClick={onPick && (() => hover !== null && onPick((hover / (count - 1)) * minutes))}
             onPointerLeave={() => setHover(null)}
           />
         </svg>

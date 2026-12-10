@@ -6,29 +6,35 @@ import {
   buildThermalNetwork,
   heatDemandW,
   heatFlowInto,
+  heatFlows,
   outdoorCurve,
   simulateCooling,
   simulateDay,
   simulateHeatDay,
+  toFastNetwork,
   type Appliance,
   type House,
   type InsulationLevel,
   type Room,
+  type ThermalNetwork,
 } from "../../src/engine";
-import { appliance, project, room } from "./helpers";
+import { appliance, climate, houseOf, project, squareRoom, type SquareRoom } from "./helpers";
 
 const ALL_DAY = [{ start: "00:00", end: "24:00" }];
 
-function makeRoom(patch: Partial<Room> = {}, appliances: Appliance[] = []): Room {
-  return { ...room(appliances), areaM2: 16, ...patch };
-}
+const makeRoom = (patch: SquareRoom = {}, appliances: Appliance[] = []) => squareRoom({ areaM2: 16, appliances, ...patch });
 function heater(powerW: number, patch: Partial<Appliance> = {}): Appliance {
   return { ...appliance(powerW, ALL_DAY), type: "heater", thermostat: true, ...patch };
 }
-function houseOf(...storeys: Room[][]): House {
-  return { id: "h", name: "H", floors: storeys.map((rooms, level) => ({ id: `f${level}`, name: `F${level}`, level, rooms })) };
-}
 const constant = (value: number) => new Array<number>(1440).fill(value);
+
+/** One minute of a house with one room that gets `watts` of heat. */
+function step(net: ThermalNetwork, temps: Float64Array, watts: number, outsideC: number, groundC: number) {
+  const fast = toFastNetwork(net);
+  const flows = new Float64Array(temps.length);
+  heatFlows(fast, temps, outsideC, groundC, flows);
+  advance(fast, temps, flows, [watts], 60);
+}
 
 /** Time constant of a house with one room, in hours: heat stored per degree / heat lost per degree. */
 function tauHours(house: House): number {
@@ -122,7 +128,7 @@ describe("warming up", () => {
     const loss = net.nodes[0].toOutside + net.nodes[0].toGround;
     const temps = Float64Array.from([5]);
     for (let minute = 1; minute <= 48 * 60; minute++) {
-      advance(net, temps, [1000], 5, 5, 60);
+      step(net, temps, 1000, 5, 5);
       if (minute % 360 === 0) {
         const exact = 5 + (1000 / loss) * (1 - Math.exp(-minute / 60 / tauHours(house)));
         expect(Math.abs(temps[0] - exact)).toBeLessThan(0.02);
@@ -134,7 +140,7 @@ describe("warming up", () => {
     const after6h = (insulation: InsulationLevel) => {
       const net = buildThermalNetwork(houseOf([makeRoom({ insulation })]));
       const temps = Float64Array.from([5]);
-      for (let m = 0; m < 360; m++) advance(net, temps, [1500], -5, 5, 60);
+      for (let m = 0; m < 360; m++) step(net, temps, 1500, -5, 5);
       return temps[0];
     };
     expect(after6h("high")).toBeGreaterThan(after6h("medium"));
@@ -147,7 +153,8 @@ describe("insulation levels", () => {
     for (const areaM2 of [8, 14, 24, 40]) {
       for (const outsideWalls of [1, 2, 3]) {
         const need = (insulation: InsulationLevel) => {
-          const r = makeRoom({ areaM2, outsideWalls, insulation });
+          const glass = { low: "double_old", medium: "double", high: "triple" } as const;
+          const r = makeRoom({ areaM2, outsideWalls, insulation, glass: glass[insulation] });
           return heatDemandW(houseOf([r]), -5, 10).get(r.id)!;
         };
         expect(need("high") / need("low")).toBeGreaterThan(0.2);
@@ -201,7 +208,7 @@ describe("house size and floors", () => {
 
 describe("outdoor temperature", () => {
   it("is coldest at 05:00, warmest at 15:00 and smooth over midnight", () => {
-    const curve = outdoorCurve({ coldestC: -4, warmestC: 6, groundC: 10 });
+    const curve = outdoorCurve(climate({ coldestC: -4, warmestC: 6 }));
     expect(curve[300]).toBeCloseTo(-4, 10);
     expect(curve[900]).toBeCloseTo(6, 10);
     expect(Math.min(...curve)).toBeCloseTo(-4, 10);
@@ -212,7 +219,7 @@ describe("outdoor temperature", () => {
 
 describe("heating appliances", () => {
   const simulate = (rooms: Room[], outside: number, ground = outside) =>
-    simulateDay({ ...project(rooms), climate: { coldestC: outside, warmestC: outside, groundC: ground } });
+    simulateDay({ ...project(rooms), climate: climate({ coldestC: outside, warmestC: outside, groundC: ground }) });
 
   it("a thermostat heater holds the wanted temperature with exactly the heat that is lost", () => {
     const r = makeRoom({}, [heater(3000)]);
@@ -309,7 +316,7 @@ describe("heating appliances", () => {
       makeRoom({ targetTempC: 8 }, []),
     ];
     const house = houseOf(rooms);
-    const outside = outdoorCurve({ coldestC: -8, warmestC: 2, groundC: 9 });
+    const outside = outdoorCurve(climate({ coldestC: -8, warmestC: 2 }));
     const day = simulateHeatDay(house, outside, 9);
     const net = buildThermalNetwork(house);
     let lost = 0;

@@ -12,10 +12,19 @@ interface Props {
   dispatch: (action: ProjectAction) => void;
 }
 
-/** Insulation, outside walls and wanted temperature of one room, and copying them to other rooms. */
+const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+/** For example "2 outside walls, 1 window". */
+export function wallsText(room: Room): string {
+  return `${plural(room.walls.filter((w) => w.outside).length, "outside wall")}, ${plural(
+    room.walls.reduce((n, w) => n + w.windows.length, 0),
+    "window",
+  )}`;
+}
+
+/** Insulation and wanted temperature of one room, and copying them to other rooms. */
 export function RoomHeatFields({ room, floors, dispatch }: Props) {
   const insulationId = useId();
-  const wallsId = useId();
   const [copying, setCopying] = useState(false);
   const update = (patch: Partial<Pick<Room, RoomHeatField>>) => dispatch({ type: "updateRoom", roomId: room.id, patch });
   const hasOtherRooms = floors.some((f) => f.rooms.some((r) => r.id !== room.id));
@@ -32,19 +41,6 @@ export function RoomHeatFields({ room, floors, dispatch }: Props) {
             {INSULATION_LEVELS.map((level) => (
               <option key={level} value={level}>
                 {INSULATION_LABELS[level]}
-              </option>
-            ))}
-          </select>
-        </span>
-        <span className="field">
-          <span className="label-row">
-            <label htmlFor={wallsId}>Outside walls</label>
-            <InfoTip term="outsideWalls" />
-          </span>
-          <select id={wallsId} value={room.outsideWalls} onChange={(e) => update({ outsideWalls: Number(e.target.value) })}>
-            {[0, 1, 2, 3, 4].map((n) => (
-              <option key={n} value={n}>
-                {n}
               </option>
             ))}
           </select>
@@ -74,8 +70,8 @@ export function RoomHeatFields({ room, floors, dispatch }: Props) {
 
 const COPY_FIELDS: { field: RoomHeatField; label: string; text: (room: Room) => string }[] = [
   { field: "insulation", label: "Insulation", text: (r) => INSULATION_LABELS[r.insulation] },
-  { field: "outsideWalls", label: "Outside walls", text: (r) => String(r.outsideWalls) },
   { field: "targetTempC", label: "Wanted temperature", text: (r) => `${r.targetTempC} °C` },
+  { field: "walls", label: "Outside walls and windows", text: wallsText },
 ];
 
 function CopyPanel({ room, floors, dispatch, onClose }: Props & { onClose: () => void }) {
@@ -83,7 +79,7 @@ function CopyPanel({ room, floors, dispatch, onClose }: Props & { onClose: () =>
   const [rooms, setRooms] = useState(
     () => new Set(floors.find((f) => f.rooms.some((r) => r.id === room.id))?.rooms.map((r) => r.id).filter((id) => id !== room.id)),
   );
-  const [fields, setFields] = useState(() => new Set<RoomHeatField>(["insulation", "outsideWalls", "targetTempC"]));
+  const [fields, setFields] = useState(() => new Set<RoomHeatField>(["insulation", "targetTempC"]));
   const toggle = <T,>(set: Set<T>, item: T) => {
     const next = new Set(set);
     if (!next.delete(item)) next.add(item);

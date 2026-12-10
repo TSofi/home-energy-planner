@@ -10,12 +10,18 @@ What it does today:
   on-periods (e.g. boiler 06:00–07:30, or 22:00–02:00 across midnight). A preset library
   (kettle, boiler, fridge, air conditioner, electric stove, washing machine, TV, lights,
   floor heating, radiator, garage heater) fills in typical values that you then edit.
-- **Heat model**: insulation level, outside walls and wanted temperature per room (can be
-  copied to other rooms), outdoor and ground temperature for the house. Rooms exchange heat
-  with each other, the outdoors and the ground. Radiators, garage heaters, floor heating and
-  air conditioners with a thermostat use only what the room needs. See [Heat model](#heat-model).
+- **Room view**: every room in 3D. Drag windows, walls and the ceiling directly in the picture
+  or type the sizes (walls in metres, windows in centimetres), say which way a wall faces, play
+  the day, and see where the heat comes from and where it goes. Changes can be undone.
+- **Heat sources**: electricity, gas, oil, pellets, wood, district heating, heat pump, each with
+  its own price and efficiency; every radiator can run on a different one.
+- **Heat model**: insulation level and wanted temperature per room (can be copied to other
+  rooms), walls, windows and people; weather and ground temperature for the house. Rooms exchange heat
+  with each other, the outdoors and the ground. Radiators, garage heaters, wood stoves, floor
+  heating and air conditioners with a thermostat use only what the room needs. Sunshine and body
+  heat can be switched on and off. See [Heat model](#heat-model).
 - **"i" buttons** next to less common words, with a simple explanation.
-- **Tariff**: one flat price per kWh, in EUR.
+- **Tariff**: one flat price per kWh of electricity, in EUR.
 - **Simulation**: one day, minute by minute (1440 steps).
 - **Results**: 24-hour load curve, kWh and cost per appliance and per room, daily and
   monthly (30-day) estimate, peak power, room temperatures over the day, and how fast each
@@ -54,15 +60,20 @@ src/
     time.ts                "HH:MM" parsing, schedules -> 1440-minute on/off mask
     cost.ts                kWh -> money, daily -> monthly
     climate.ts             outdoor temperature over the day
-    heatSources.ts         how much heat each appliance type gives to its room
+    sun.ts                 position of the sun, sunlight on walls and through windows
+    room.ts                sizes of rooms, walls and windows
+    applianceHeat.ts       how much heat appliances and people give to a room
+    fuels.ts               units, energy and cost of heat sources
     thermalNetwork.ts      insulation values; the house as connected heat stores
-    heat.ts                thermostats, settled day, cooling without heating
+    heat.ts                thermostats, settled day, cooling without heating, heat balance of a room
     simulate.ts            simulateDay(project) -> DayResult
     index.ts               public API of the engine
   domain/
     presets.ts             appliance preset library and type labels
     exampleHouse.ts        the example house loaded on first start
     factories.ts           newFloor(), newRoom(), newAppliance(), newProject()
+    defaults.ts            starting values for weather, windows and heat sources
+    heating.ts             finds rooms without heating, sizes radiators
     migrate.ts             converts data saved by older versions
     testData.ts            synthetic data for the admin panel
     problemText.ts         validation errors in plain words
@@ -76,9 +87,10 @@ src/
     App.tsx                header, tabs, import / export
     state/projectReducer.ts  every edit as a typed action, pure and immutable
     state/useProject.ts    loads on start, saves after every change
-    pages/                 HouseEditorPage, TariffPage, ResultsPage
-    components/            input fields, ScheduleEditor, RoomHeatFields, InfoTip, AdminPanel,
-                           HeatResults, LoadCurveChart and TemperatureChart (plain SVG)
+    pages/                 HouseEditorPage, RoomPage, TariffPage, ResultsPage
+    room3d.ts              geometry of the 3D view: projection, dragging, sunlit spots
+    components/            input fields, ScheduleEditor, RoomScene (3D view), RoomHeatFields,
+                           HeatSourcesCard, InfoTip, AdminPanel, HeatResults, LoadCurveChart and TemperatureChart (plain SVG)
     glossary.ts            texts of the "i" buttons
     format.ts              number / money formatting
     styles.css
@@ -98,21 +110,30 @@ hand-written SVG, so there is no chart library.
 A project is a plain JSON object. This is exactly what is saved and exported.
 
 ```ts
-interface Project   { schemaVersion: 2; house: House; tariff: Tariff; climate: Climate }
-interface Climate   { coldestC: number; warmestC: number; groundC: number }
-interface House     { id: string; name: string; floors: Floor[] }
+interface Project   { schemaVersion: 3; house: House; tariff: Tariff; climate: Climate; options: ModelOptions }
+interface ModelOptions { sun: boolean; people: boolean }          // counted in the simulation or not
+interface Climate   { coldestC: number; warmestC: number; warmHours: number; sunshineHours: number;
+                      season: "winter" | "spring" | "summer"; groundC: number }
+interface House     { id: string; name: string; topFaces: Compass; heatSources: HeatSource[]; floors: Floor[] }
+interface HeatSource { kind: HeatSourceKind; pricePerUnit: number; unit: string; efficiency: number }
 interface Floor     { id: string; name: string; level: number; rooms: Room[] }   // level 0 = ground floor
-interface Room      { id: string; name: string; areaM2: number; ceilingHeightM: number;
-                      insulation: "low" | "medium" | "high"; outsideWalls: number;  // 0-4
-                      targetTempC: number; appliances: Appliance[] }
+interface Room      { id: string; name: string; lengthM: number; widthM: number; ceilingHeightM: number;
+                      insulation: "low" | "medium" | "high"; walls: Wall[];  // always 4, clockwise; the first faces topFaces
+                      people: People; targetTempC: number; appliances: Appliance[] }
+interface Wall      { outside: boolean; windows: RoomWindow[] }
+interface RoomWindow { id: string; widthCm: number; heightCm: number; fromLeftCm: number; sillCm: number;  // seen from inside
+                      glass: "single" | "double_old" | "double" | "triple"; shade: "none" | "inside" | "outside" }
+interface People    { adults: number; children: number; schedule: TimeRange[] }
 interface Appliance { id: string; name: string; type: ApplianceType; powerW: number; standbyW: number; schedule: TimeRange[];
-                      thermostat?: boolean; acMode?: "cool" | "heat" }  // heating / cooling appliances only
+                      thermostat?: boolean; acMode?: "cool" | "heat";  // heating / cooling appliances only
+                      source?: HeatSourceKind }                        // absent = electricity
 interface TimeRange { start: string; end: string }   // "HH:MM"
 interface Tariff    { pricePerKWh: number; currency: "EUR" }
 
-type ApplianceType = "kettle" | "boiler" | "fridge" | "ac" | "stove"
-                   | "washing_machine" | "tv" | "lighting" | "floor_heating"
-                   | "heater" | "garage_heater" | "other";
+type Compass        = "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
+type HeatSourceKind = "gas" | "oil" | "pellets" | "wood" | "district" | "heat_pump";
+type ApplianceType  = "kettle" | "boiler" | "fridge" | "ac" | "stove" | "washing_machine" | "tv" | "lighting"
+                    | "floor_heating" | "heater" | "garage_heater" | "wood_stove" | "other";
 ```
 
 Schedule rules:
@@ -129,7 +150,9 @@ Simulation rules:
   With a thermostat it draws the share of `powerW` that the room needs in that minute.
 - Energy (kWh) = sum over the 1440 minutes of watts × 1 minute ÷ 60 000.
 - Room energy = sum of its appliances; house energy = sum of all rooms.
-- Cost = kWh × price per kWh. Monthly estimate = daily cost × 30.
+- An appliance on a heat source gives `powerW` of heat and uses `powerW ÷ efficiency`: fuel, or
+  electricity for a heat pump.
+- Cost = kWh × price per kWh, plus fuel × its price. Monthly estimate = daily cost × 30.
 - Appliances that cycle on and off by themselves (fridge, washing machine) use an
   average power in the presets.
 
@@ -141,7 +164,8 @@ interface DayResult {
   outsideC: number[];        // 1440 values: outdoor temperature
   appliances: ApplianceResult[];  // id, name, type, roomId, floorId, onMinutes, kWh, cost, profileW[1440]
   rooms: RoomResult[];       // id, name, floorId, floorName, kWh, cost, heat (temperatures, heat needed)
-  totalKWh: number; heatingKWh: number;
+  totalKWh: number; heatingKWh: number;        // electricity
+  fuels: FuelResult[]; electricityCost: number;  // fuel: kind, kWh, amount, unit, cost
   peakW: number; peakMinute: number; worstCasePeakW: number;
   dailyCost: number; monthlyCost: number; daysPerMonth: number; currency: "EUR";
 }
@@ -156,17 +180,20 @@ C · dT/dt = Σ G · (T_other − T) + heating
 ```
 
 - **C**, heat stored: 165 kJ per degree and m² of floor (a medium-weight building).
-- **G**, heat passed on per degree: outside walls (20 % window), roof where no room is above,
+- **G**, heat passed on per degree: outside walls, windows, roof where no room is above,
   ground where no room is below, fresh air, neighbouring rooms and the floors above / below.
-- Insulation levels (W per m² and degree; fresh air in room volumes per hour):
+- Insulation levels (W per m² and degree; fresh air in room volumes per hour). These are typical
+  values for such houses, not measurements of a particular one:
 
-  | Level  | Wall | Window | Roof | Ground | Fresh air |
-  |--------|------|--------|------|--------|-----------|
-  | low    | 1.4  | 2.8    | 1.0  | 0.8    | 1.0       |
-  | medium | 0.55 | 1.6    | 0.35 | 0.45   | 0.6       |
-  | high   | 0.25 | 1.1    | 0.18 | 0.25   | 0.4       |
+  | Level  | Wall | Roof | Ground | Fresh air |
+  |--------|------|------|--------|-----------|
+  | low    | 1.4  | 1.0  | 0.8    | 1.0       |
+  | medium | 0.55 | 0.35 | 0.45   | 0.6       |
+  | high   | 0.25 | 0.18 | 0.25   | 0.4       |
 
-  High insulation needs about 27 % of the heat that low insulation needs.
+  Windows have their own values (W per m² and degree; share of the sun's heat let in):
+  single 5.0 / 85 %, old double 2.8 / 75 %, double 1.6 / 62 %, triple 1.1 / 50 %.
+  With matching windows, high insulation needs about 27 % of the heat that low insulation needs.
 - **Cooling down**: without heating, one room follows
   `T(t) = T_out + (T_start − T_out) · e^(−t·G/C)`: fast at first, then slower and slower.
   `tests/engine/heat.test.ts` compares the minute-by-minute result with this exact curve.
@@ -175,18 +202,24 @@ C · dT/dt = Σ G · (T_other − T) + heating
 - **Air conditioners** move 3 units of heat per unit of electricity, heating or cooling.
 - **Other appliances** warm their room too: lights, TV and fridge with all their electricity,
   stove 80 %, kettle 50 %, washing machine 30 %, water boiler 10 %, "Other" not at all.
+- **People**: an adult gives 80 W, a child 60 W while they are in the room.
+- **Sunshine**: the sun's path at 50° north for January, March / September and July, clear-sky
+  sunlight scaled by the hours of sunshine, through the windows (70 % of a window is glass) and
+  as heat on walls and roof. Curtains inside let 60 % of it in, shutters outside 15 %. They close
+  when the room gets warmer than wanted or it is hot outside.
 - **Thermostats** are calculated as running at partial power, the average of a real one
   switching on and off. `worstCasePeakW` is the peak if all of them are on together.
 - The day is repeated until it starts and ends at the same temperatures, so the monthly
   estimate is not distorted by a starting temperature.
 
-Simplifications: rooms are square and the app has no floor plan, so inside walls are shared
-among all rooms of a floor. Sunshine, body heat and heating that is not electric are not included.
+Simplifications: rooms are rectangular and the app has no floor plan, so inside walls are shared
+among all rooms of a floor. Doors, shade from trees or other houses, and opening windows on a cool
+summer night are not included. The 3D view places heaters where there is room for them.
 
 ## Admin panel
 
-For testing: fills the current house with synthetic temperatures, insulation and heaters, or
-creates a random house, for winter, spring or summer. "Undo" brings back the previous house
+For testing: fills the current house with synthetic weather, walls, windows, people, insulation and
+heaters, or creates a random house, for winter, spring, summer or a heatwave (+40 °C for 9 hours). "Undo" brings back the previous house
 (until the page is reloaded).
 
 It is visible with `npm run dev`. In a built app add `?admin` to the address; `?admin=0` hides

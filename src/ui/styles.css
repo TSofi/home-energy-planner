@@ -624,6 +624,409 @@ input[type="number"] {
   flex-wrap: wrap;
 }
 
+.room-open,
+.source-choice,
+.source-row,
+.missing-heating,
+.model-options,
+.room-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+}
+
+.source-row {
+  align-items: flex-end;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.source-row strong {
+  min-width: 8rem;
+  padding-bottom: 0.35rem;
+}
+
+.source-row > .small {
+  padding-bottom: 0.4rem;
+}
+
+.source-row .button,
+.missing-heating .button {
+  align-self: flex-end;
+}
+
+.missing-heating {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.model-options {
+  margin-bottom: 0.75rem;
+}
+
+.room-toolbar .model-options,
+.room-toolbar .room-picker {
+  margin-bottom: 0;
+}
+
+h3 {
+  margin: 0.25rem 0 0;
+  font-size: 0.95rem;
+}
+
+/* ---- Room view ------------------------------------------------------- */
+
+.room-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 21rem;
+  gap: 1rem;
+  align-items: start;
+}
+
+.room-main,
+.room-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.scene-card p {
+  margin: 0.5rem 0 0;
+}
+
+.scene-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin-bottom: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.scene-status .spacer {
+  flex: 1;
+}
+
+.scene-status .button {
+  align-self: center;
+}
+
+.time-controls {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.time-controls .button {
+  min-width: 8.5rem;
+}
+
+.time-controls input {
+  flex: 1;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+/* The picture shows a lit scene, so it uses the same colours in dark mode. */
+.room-scene {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.room-scene.dragging {
+  cursor: grabbing;
+}
+
+.room-scene .sky {
+  fill: color-mix(in srgb, #cfe4f3 var(--daylight), #3a4963);
+}
+
+.room-scene .sun {
+  fill: #ffd23e;
+}
+
+.room-scene .sun .glow {
+  opacity: 0.3;
+}
+
+.room-scene .hidden-sun {
+  fill: #b9c0c6;
+}
+
+.scene-floor {
+  fill: color-mix(in srgb, var(--room-color) 85%, #6b5a45);
+  stroke: #4c4a45;
+  stroke-width: 1.5;
+}
+
+.floor-pipes polyline {
+  fill: none;
+  stroke: color-mix(in srgb, #d9411e var(--share), #a39a8c);
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.sun-patch {
+  fill: #fff3a6;
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.scene-wall.back > polygon:first-of-type {
+  fill: color-mix(in srgb, var(--room-color) 55%, #ffffff);
+  stroke: #4c4a45;
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+
+.scene-wall.back.outside > polygon:first-of-type {
+  stroke-width: 4;
+}
+
+.scene-wall.back.selected > polygon:first-of-type {
+  stroke: #1f6f4a;
+  stroke-width: 5;
+}
+
+.scene-wall.front > polygon:first-of-type {
+  fill: none;
+  stroke: #4c4a45;
+  stroke-width: 1;
+  stroke-dasharray: 5 5;
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.scene-wall.front.selected > polygon:first-of-type {
+  stroke: #1f6f4a;
+  stroke-width: 3;
+  opacity: 1;
+}
+
+.wall-name {
+  font-size: 15px;
+  font-weight: 600;
+  fill: #1c1f1d;
+  stroke: #ffffff;
+  stroke-width: 4;
+  paint-order: stroke;
+  cursor: pointer;
+}
+
+.scene-window .glass {
+  fill: #a9d4f0;
+  stroke: #ffffff;
+  stroke-width: 4;
+  cursor: move;
+  touch-action: none;
+}
+
+.scene-window .frame {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 3;
+  pointer-events: none;
+}
+
+.scene-window.front .glass {
+  fill: #a9d4f0;
+  fill-opacity: 0.25;
+  stroke: #3b7ea8;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.scene-window.front .frame {
+  stroke: none;
+}
+
+.scene-window.selected .glass {
+  stroke: #1f6f4a;
+  stroke-dasharray: none;
+}
+
+.room-scene .handle {
+  fill: #ffffff;
+  stroke: #1f6f4a;
+  stroke-width: 3;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.size-handle {
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.size-handle circle {
+  fill: #1f6f4a;
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.size-handle path {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.size-label {
+  font-size: 14px;
+  font-weight: 600;
+  fill: #1f6f4a;
+  stroke: #ffffff;
+  stroke-width: 4;
+  paint-order: stroke;
+  pointer-events: none;
+}
+
+.scene-appliance {
+  stroke: #55524c;
+  stroke-width: 1.5;
+}
+
+.scene-appliance.heat {
+  fill: color-mix(in srgb, #e2431c var(--share), #f4f2ee);
+}
+
+.scene-appliance.cool {
+  fill: color-mix(in srgb, #2b7fd6 var(--share), #f4f2ee);
+}
+
+.scene-person {
+  fill: #46535c;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.part-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.part-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.part-button {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.part-button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.part-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.part-editor p {
+  margin: -0.3rem 0 0;
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+  align-items: end;
+}
+
+.field-grid input[type="number"] {
+  width: 5.5rem;
+}
+
+.balance + .balance {
+  margin-top: 0.9rem;
+}
+
+.balance-head,
+.balance-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.balance-row {
+  grid-template-columns: 7rem 1fr 4rem;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.12rem 0;
+  color: var(--text-2);
+}
+
+.balance-row .num {
+  text-align: right;
+}
+
+.balance-bar span {
+  display: block;
+  height: 0.6rem;
+  border-radius: 3px;
+  background: var(--series-room);
+}
+
+.balance.out .balance-bar span {
+  background: var(--series-1);
+}
+
+.chart .time-cursor {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+@media (max-width: 900px) {
+  .room-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The picture shrinks with the screen: keep its texts readable and its handles big enough for a finger. */
+@media (max-width: 600px) {
+  .wall-name,
+  .size-label {
+    font-size: 26px;
+    stroke-width: 6;
+  }
+
+  .size-handle > circle,
+  .size-handle > path,
+  .room-scene .handle {
+    transform-box: fill-box;
+    transform-origin: center;
+    transform: scale(2);
+  }
+}
+
 /* ---- Results --------------------------------------------------------- */
 
 .stats {

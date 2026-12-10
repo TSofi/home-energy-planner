@@ -4,16 +4,17 @@ import { IconButton, TimeField } from "./fields";
 interface Props {
   schedule: TimeRange[];
   onChange: (schedule: TimeRange[]) => void;
+  emptyText?: string;
 }
 
 /** Edits the list of daily on-periods of one appliance. */
-export function ScheduleEditor({ schedule, onChange }: Props) {
+export function ScheduleEditor({ schedule, onChange, emptyText = "Always off (standby only)" }: Props) {
   const update = (index: number, patch: Partial<TimeRange>) =>
     onChange(schedule.map((range, i) => (i === index ? { ...range, ...patch } : range)));
 
   return (
     <div className="schedule">
-      {schedule.length === 0 && <span className="muted small">Always off (standby only)</span>}
+      {schedule.length === 0 && <span className="muted small">{emptyText}</span>}
       {schedule.map((range, index) => {
         const problem = timeRangeProblem(range);
         return (

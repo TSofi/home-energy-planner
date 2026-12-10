@@ -21,8 +21,10 @@ describe("example house and presets", () => {
     const project = exampleProject();
     expect(validateProject(project).ok).toBe(true);
     const result = simulateDay(project);
-    expect(result.totalKWh).toBeGreaterThan(30);
+    expect(result.totalKWh).toBeGreaterThan(15);
     expect(result.totalKWh).toBeLessThan(80);
+    expect(result.fuels).toHaveLength(1);
+    expect(result.fuels[0].kWh).toBeGreaterThan(5);
   });
 
   it("every preset makes a valid appliance", () => {
@@ -44,7 +46,7 @@ describe("example house and presets", () => {
 describe("validation", () => {
   it("reports bad values with their path", () => {
     const project = exampleProject();
-    project.house.floors[0].rooms[0].areaM2 = 0;
+    project.house.floors[0].rooms[0].lengthM = 0;
     project.house.floors[0].rooms[0].appliances[0].powerW = -5;
     project.house.floors[0].rooms[0].appliances[0].schedule = [{ start: "08:00", end: "08:00" }];
     const result = validateProject(project);
@@ -52,7 +54,7 @@ describe("validation", () => {
     if (!result.ok) {
       expect(result.errors).toEqual(
         expect.arrayContaining([
-          expect.stringContaining("house.floors[0].rooms[0].areaM2"),
+          expect.stringContaining("house.floors[0].rooms[0].lengthM"),
           expect.stringContaining("appliances[0].powerW"),
           expect.stringContaining("appliances[0].schedule[0]"),
         ]),

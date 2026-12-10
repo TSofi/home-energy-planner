@@ -1,16 +1,20 @@
 import { useMemo, type ReactNode } from "react";
 import { formatTime, simulateDay, type Project } from "../../engine";
-import { TYPE_LABELS } from "../../domain/presets";
+import { SOURCE_LABELS, TYPE_LABELS } from "../../domain/presets";
+import type { ProjectAction } from "../state/projectReducer";
 import { HeatResults } from "../components/HeatResults";
 import { InfoTip } from "../components/InfoTip";
 import { LoadCurveChart } from "../components/LoadCurveChart";
 import { formatHours, formatKWh, formatMoney, formatPercent, formatWatts } from "../format";
 
-export function ResultsPage({ project }: { project: Project }) {
+export function ResultsPage({ project, dispatch }: { project: Project; dispatch: (action: ProjectAction) => void }) {
   const result = useMemo(() => simulateDay(project), [project]);
   const roomNames = new Map(result.rooms.map((r) => [r.id, `${r.name} (${r.floorName})`]));
-  const appliances = [...result.appliances].sort((a, b) => b.kWh - a.kWh);
-  const rooms = [...result.rooms].sort((a, b) => b.kWh - a.kWh);
+  const energy = (x: { kWh: number; fuelKWh: number }) => x.kWh + x.fuelKWh;
+  const appliances = [...result.appliances].sort((a, b) => energy(b) - energy(a));
+  const rooms = [...result.rooms].sort((a, b) => energy(b) - energy(a));
+  const fuelKWh = result.fuels.reduce((sum, f) => sum + f.kWh, 0);
+  const allKWh = result.totalKWh + fuelKWh;
 
   const hourly = useMemo(
     () =>
@@ -25,19 +29,31 @@ export function ResultsPage({ project }: { project: Project }) {
     <div className="page">
       <section className="stats">
         <Stat
-          label="Energy per day"
+          label="Electricity per day"
           info={<InfoTip term="kWh" />}
           value={formatKWh(result.totalKWh)}
           note={result.heatingKWh > 0 ? `${formatKWh(result.heatingKWh)} of it for heating and cooling` : undefined}
         />
-        <Stat label="Cost per day" value={formatMoney(result.dailyCost)} />
+        {result.fuels.map((f) => (
+          <Stat
+            key={f.kind}
+            label={`${SOURCE_LABELS[f.kind]} per day`}
+            value={`${f.amount.toFixed(f.amount < 10 ? 2 : 1)} ${f.unit}`}
+            note={`${f.unit === "kWh" ? "" : `${formatKWh(f.kWh)}, `}${formatMoney(f.cost)}`}
+          />
+        ))}
+        <Stat
+          label="Cost per day"
+          value={formatMoney(result.dailyCost)}
+          note={fuelKWh > 0 ? `${formatMoney(result.electricityCost)} of it for electricity` : undefined}
+        />
         <Stat
           label={`Cost per month (${result.daysPerMonth} days)`}
           value={formatMoney(result.monthlyCost)}
           note="if every day is like this one"
         />
         <Stat
-          label="Peak power"
+          label="Peak electric power"
           info={<InfoTip term="peakPower" />}
           value={formatWatts(result.peakW)}
           note={
@@ -80,7 +96,7 @@ export function ResultsPage({ project }: { project: Project }) {
         </details>
       </section>
 
-      {result.rooms.length > 0 && <HeatResults project={project} result={result} />}
+      {result.rooms.length > 0 && <HeatResults project={project} result={result} dispatch={dispatch} />}
 
       <section className="card">
         <h2>Per appliance</h2>
@@ -106,14 +122,15 @@ export function ResultsPage({ project }: { project: Project }) {
                 <tr key={a.id}>
                   <td>
                     {a.name}{" "}
-                    {TYPE_LABELS[a.type] !== a.name && <span className="muted small">{TYPE_LABELS[a.type]}</span>}
+                    {TYPE_LABELS[a.type] !== a.name && <span className="muted small">{TYPE_LABELS[a.type]}</span>}{" "}
+                    {a.source && <span className="muted small">on {SOURCE_LABELS[a.source].toLowerCase()}</span>}
                   </td>
                   <td>{roomNames.get(a.roomId)}</td>
                   <td className="num">{formatHours(a.onMinutes)}</td>
-                  <td className="num">{formatKWh(a.kWh)}</td>
+                  <td className="num">{formatKWh(energy(a))}</td>
                   <td className="num">{formatMoney(a.cost)}</td>
                   <td className="num">{formatMoney(a.cost * result.daysPerMonth)}</td>
-                  <td className="num">{formatPercent(a.kWh, result.totalKWh)}</td>
+                  <td className="num">{formatPercent(energy(a), allKWh)}</td>
                 </tr>
               ))}
             </tbody>
@@ -142,17 +159,17 @@ export function ResultsPage({ project }: { project: Project }) {
                 <tr key={r.id}>
                   <td>{r.name}</td>
                   <td>{r.floorName}</td>
-                  <td className="num">{formatKWh(r.kWh)}</td>
+                  <td className="num">{formatKWh(energy(r))}</td>
                   <td className="num">{formatMoney(r.cost)}</td>
                   <td className="num">{formatMoney(r.cost * result.daysPerMonth)}</td>
-                  <td className="num">{formatPercent(r.kWh, result.totalKWh)}</td>
+                  <td className="num">{formatPercent(energy(r), allKWh)}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
                 <th colSpan={2}>Whole house</th>
-                <th className="num">{formatKWh(result.totalKWh)}</th>
+                <th className="num">{formatKWh(allKWh)}</th>
                 <th className="num">{formatMoney(result.dailyCost)}</th>
                 <th className="num">{formatMoney(result.monthlyCost)}</th>
                 <th className="num">100 %</th>

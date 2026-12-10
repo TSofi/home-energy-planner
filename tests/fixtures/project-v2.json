@@ -1,0 +1,382 @@
+{
+  "schemaVersion": 2,
+  "tariff": {
+    "pricePerKWh": 0.28,
+    "currency": "EUR"
+  },
+  "climate": {
+    "coldestC": -2,
+    "warmestC": 6,
+    "groundC": 10
+  },
+  "house": {
+    "id": "example-house",
+    "name": "Example family house",
+    "floors": [
+      {
+        "id": "f-base",
+        "name": "Basement",
+        "level": -1,
+        "rooms": [
+          {
+            "id": "r-cellar",
+            "name": "Cellar",
+            "areaM2": 20,
+            "ceilingHeightM": 2.2,
+            "insulation": "low",
+            "outsideWalls": 4,
+            "targetTempC": 12,
+            "appliances": [
+              {
+                "id": "a-cellar",
+                "name": "Heater",
+                "type": "heater",
+                "powerW": 1500,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "f-ground",
+        "name": "Ground floor",
+        "level": 0,
+        "rooms": [
+          {
+            "id": "r-kitchen",
+            "name": "Kitchen",
+            "areaM2": 14,
+            "ceilingHeightM": 2.6,
+            "insulation": "medium",
+            "outsideWalls": 2,
+            "targetTempC": 20,
+            "appliances": [
+              {
+                "id": "a-fridge",
+                "name": "Fridge",
+                "type": "fridge",
+                "powerW": 45,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ]
+              },
+              {
+                "id": "a-heater-kitchen",
+                "name": "Radiator",
+                "type": "heater",
+                "powerW": 1000,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true
+              },
+              {
+                "id": "a-kettle",
+                "name": "Kettle",
+                "type": "kettle",
+                "powerW": 2000,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "07:00",
+                    "end": "07:05"
+                  },
+                  {
+                    "start": "16:30",
+                    "end": "16:35"
+                  },
+                  {
+                    "start": "20:00",
+                    "end": "20:05"
+                  }
+                ]
+              },
+              {
+                "id": "a-stove",
+                "name": "Electric stove",
+                "type": "stove",
+                "powerW": 2500,
+                "standbyW": 2,
+                "schedule": [
+                  {
+                    "start": "07:15",
+                    "end": "07:30"
+                  },
+                  {
+                    "start": "18:00",
+                    "end": "19:00"
+                  }
+                ]
+              },
+              {
+                "id": "a-kitchen-lights",
+                "name": "Kitchen lights",
+                "type": "lighting",
+                "powerW": 40,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "06:30",
+                    "end": "07:45"
+                  },
+                  {
+                    "start": "17:30",
+                    "end": "22:00"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "r-living",
+            "name": "Living room",
+            "areaM2": 24,
+            "ceilingHeightM": 2.6,
+            "insulation": "medium",
+            "outsideWalls": 2,
+            "targetTempC": 21,
+            "appliances": [
+              {
+                "id": "a-tv",
+                "name": "TV",
+                "type": "tv",
+                "powerW": 110,
+                "standbyW": 0.5,
+                "schedule": [
+                  {
+                    "start": "19:00",
+                    "end": "23:30"
+                  }
+                ]
+              },
+              {
+                "id": "a-ac-living",
+                "name": "Air conditioner",
+                "type": "ac",
+                "powerW": 700,
+                "standbyW": 2,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true,
+                "acMode": "heat"
+              },
+              {
+                "id": "a-living-lights",
+                "name": "Ceiling lights",
+                "type": "lighting",
+                "powerW": 60,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "18:00",
+                    "end": "23:30"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "r-bath",
+            "name": "Bathroom",
+            "areaM2": 6,
+            "ceilingHeightM": 2.5,
+            "insulation": "medium",
+            "outsideWalls": 1,
+            "targetTempC": 23,
+            "appliances": [
+              {
+                "id": "a-boiler",
+                "name": "Water boiler",
+                "type": "boiler",
+                "powerW": 2000,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "06:00",
+                    "end": "07:30"
+                  },
+                  {
+                    "start": "21:00",
+                    "end": "21:45"
+                  }
+                ]
+              },
+              {
+                "id": "a-washer",
+                "name": "Washing machine",
+                "type": "washing_machine",
+                "powerW": 500,
+                "standbyW": 1,
+                "schedule": [
+                  {
+                    "start": "10:00",
+                    "end": "11:30"
+                  }
+                ]
+              },
+              {
+                "id": "a-floor-heating",
+                "name": "Floor heating",
+                "type": "floor_heating",
+                "powerW": 900,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true
+              }
+            ]
+          },
+          {
+            "id": "r-garage",
+            "name": "Garage",
+            "areaM2": 18,
+            "ceilingHeightM": 2.5,
+            "insulation": "low",
+            "outsideWalls": 3,
+            "targetTempC": 7,
+            "appliances": [
+              {
+                "id": "a-garage-heater",
+                "name": "Garage heater",
+                "type": "garage_heater",
+                "powerW": 2000,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true
+              },
+              {
+                "id": "a-garage-lights",
+                "name": "Lights",
+                "type": "lighting",
+                "powerW": 40,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "07:45",
+                    "end": "08:00"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "f-first",
+        "name": "First floor",
+        "level": 1,
+        "rooms": [
+          {
+            "id": "r-bedroom",
+            "name": "Bedroom",
+            "areaM2": 16,
+            "ceilingHeightM": 2.5,
+            "insulation": "high",
+            "outsideWalls": 2,
+            "targetTempC": 19,
+            "appliances": [
+              {
+                "id": "a-heater-bedroom",
+                "name": "Radiator",
+                "type": "heater",
+                "powerW": 800,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true
+              },
+              {
+                "id": "a-bedroom-lights",
+                "name": "Lights",
+                "type": "lighting",
+                "powerW": 30,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "21:30",
+                    "end": "23:30"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "r-kids",
+            "name": "Kids' room",
+            "areaM2": 12,
+            "ceilingHeightM": 2.5,
+            "insulation": "high",
+            "outsideWalls": 2,
+            "targetTempC": 21,
+            "appliances": [
+              {
+                "id": "a-heater-kids",
+                "name": "Radiator",
+                "type": "heater",
+                "powerW": 800,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true
+              },
+              {
+                "id": "a-kids-lights",
+                "name": "Lights",
+                "type": "lighting",
+                "powerW": 30,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "07:00",
+                    "end": "07:45"
+                  },
+                  {
+                    "start": "18:00",
+                    "end": "21:00"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applianceProfile, simulateDay, type Project } from "../../src/engine";
-import { appliance, project, room } from "./helpers";
+import { appliance, project, room, climate } from "./helpers";
 
 describe("energy = power x time", () => {
   it("1000 W for one hour is 1 kWh", () => {
@@ -59,10 +59,11 @@ describe("standby power", () => {
 describe("empty house", () => {
   it("a house without floors uses nothing and costs nothing", () => {
     const empty: Project = {
-      schemaVersion: 2,
-      house: { id: "h", name: "Empty", floors: [] },
+      schemaVersion: 3,
+      house: { id: "h", name: "Empty", topFaces: "N", heatSources: [], floors: [] },
       tariff: { pricePerKWh: 0.3, currency: "EUR" },
-      climate: { coldestC: 0, warmestC: 8, groundC: 10 },
+      climate: climate(),
+      options: { sun: true, people: true },
     };
     const result = simulateDay(empty);
     expect(result.totalKWh).toBe(0);

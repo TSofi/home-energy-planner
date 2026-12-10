@@ -18,9 +18,13 @@ const WASTE_HEAT_SHARE: Partial<Record<ApplianceType, number>> = {
   boiler: 0.1,
 };
 
+/** Heat one person gives to the room air and walls, in watts (sitting adult, playing child). */
+export const ADULT_HEAT_W = 80;
+export const CHILD_HEAT_W = 60;
+
 /** Appliances whose job is to change the room temperature. */
 export function isClimateAppliance(type: ApplianceType): boolean {
-  return type === "heater" || type === "garage_heater" || type === "floor_heating" || type === "ac";
+  return type === "heater" || type === "garage_heater" || type === "wood_stove" || type === "floor_heating" || type === "ac";
 }
 
 export const isCooling = (a: Appliance): boolean => a.type === "ac" && a.acMode !== "heat";
@@ -28,7 +32,7 @@ export const isCooling = (a: Appliance): boolean => a.type === "ac" && a.acMode 
 /** True when the room temperature decides how much the appliance runs. */
 export const hasThermostat = (a: Appliance): boolean => isClimateAppliance(a.type) && a.thermostat === true;
 
-/** Heat put into the room per watt of electricity; negative when cooling. */
+/** Heat put into the room per watt of powerW; negative when cooling. */
 export function heatPerWatt(a: Appliance): number {
   if (a.type === "ac") return isCooling(a) ? -AC_HEAT_PER_WATT : AC_HEAT_PER_WATT;
   if (isClimateAppliance(a.type)) return 1;

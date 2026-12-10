@@ -2,8 +2,10 @@ import { useMemo, useState } from "react";
 import { formatTime, simulateCooling, type DayResult, type Project, type RoomResult } from "../../engine";
 import { OUTDOOR_RANGE } from "../../domain/validate";
 import { formatKWh, formatTemp, formatWatts } from "../format";
+import type { ProjectAction } from "../state/projectReducer";
 import { NumberField } from "./fields";
 import { InfoTip } from "./InfoTip";
+import { ModelOptionsBar } from "./ModelOptionsBar";
 import { TemperatureChart } from "./TemperatureChart";
 
 /** How far from the wanted temperature still counts as reached. */
@@ -21,8 +23,9 @@ export function comfortText({ heat }: Pick<RoomResult, "heat">): { ok: boolean; 
     return { ok: false, text: `Heating is not on long enough: ${coldest}` };
   }
   if (heat.maxC > heat.targetTempC + WARMER_C) {
-    const hot = heat.maxC > HOT_ROOM_C;
-    return { ok: !hot, text: `${hot ? "Gets too warm" : "Warmer than wanted"}: up to ${formatTemp(heat.maxC)}` };
+    const upTo = `up to ${formatTemp(heat.maxC)}`;
+    if (heat.maxC <= HOT_ROOM_C) return { ok: true, text: `Warmer than wanted: ${upTo}` };
+    return { ok: false, text: `Gets too warm: ${upTo}${heat.availableCoolW > 0 ? ", cooling is too weak or not on long enough" : ""}` };
   }
   return { ok: true, text: "Stays at the wanted temperature" };
 }
@@ -30,7 +33,13 @@ export function comfortText({ heat }: Pick<RoomResult, "heat">): { ok: boolean; 
 const COOLING_HOURS = 96;
 const TABLE_HOURS = [1, 6, 12, 24, 48];
 
-export function HeatResults({ project, result }: { project: Project; result: DayResult }) {
+interface Props {
+  project: Project;
+  result: DayResult;
+  dispatch: (action: ProjectAction) => void;
+}
+
+export function HeatResults({ project, result, dispatch }: Props) {
   const [roomId, setRoomId] = useState(result.rooms[0].id);
   // Follows the coldest temperature of the house until the user enters another one here.
   const [ownOutsideC, setOwnOutsideC] = useState<number | null>(null);
@@ -64,6 +73,7 @@ export function HeatResults({ project, result }: { project: Project; result: Day
     <>
       <section className="card">
         <h2>Room temperatures</h2>
+        <ModelOptionsBar options={project.options} dispatch={dispatch} />
         {roomPicker}
         <TemperatureChart
           title={`${room.name} over the day`}
@@ -108,7 +118,7 @@ export function HeatResults({ project, result }: { project: Project; result: Day
                       <span className="muted small"> {Math.round((neededHeatW / availableHeatW) * 100)}% of heaters</span>
                     )}
                   </td>
-                  <td className="num">{formatKWh(r.heat.heatingKWh)}</td>
+                  <td className="num">{formatKWh(r.heat.heatingKWh + r.heat.heatingFuelKWh)}</td>
                   <td className={comfort.ok ? undefined : "warning"}>{comfort.text}</td>
                 </tr>
               );
@@ -116,7 +126,7 @@ export function HeatResults({ project, result }: { project: Project; result: Day
           </tbody>
         </table>
         <p className="muted small">
-          Lamps, TV, fridge and cooking warm the rooms too and are counted. Sunshine and body heat are not, so real rooms can be a little warmer.
+          Lamps, TV, fridge and cooking warm the rooms too and are always counted.
         </p>
       </section>
 

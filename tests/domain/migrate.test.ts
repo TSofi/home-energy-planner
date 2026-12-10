@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { simulateDay } from "../../src/engine";
+import { roomArea, simulateDay } from "../../src/engine";
 import { exampleProject } from "../../src/domain/exampleHouse";
 import { migrateProject } from "../../src/domain/migrate";
 import { problemText } from "../../src/domain/problemText";
@@ -8,6 +8,8 @@ import { InvalidProjectError } from "../../src/storage/HouseRepository";
 import { BACKUP_SUFFIX, STORAGE_KEY, createLocalStorageRepository } from "../../src/storage/localStorageRepository";
 // The example house as version 1 of the app saved it.
 import v1 from "../fixtures/project-v1.json";
+// The version 2 example house with an extra basement.
+import v2 from "../fixtures/project-v2.json";
 
 function storageWith(raw?: string) {
   const data = new Map<string, string>(raw === undefined ? [] : [[STORAGE_KEY, raw]]);
@@ -23,9 +25,18 @@ describe("houses saved by version 1", () => {
   it("import with everything the user entered, plus default heat values", () => {
     const result = projectFromJson(JSON.stringify(v1));
     if (!result.ok) throw new Error(result.errors.join("\n"));
-    expect(result.project).toMatchObject({ ...v1, schemaVersion: 2 });
-    expect(result.project.climate).toEqual({ coldestC: 0, warmestC: 8, groundC: 10 });
-    expect(result.project.house.floors[0].rooms[0]).toMatchObject({ insulation: "medium", outsideWalls: 2, targetTempC: 21 });
+    expect(result.project.schemaVersion).toBe(3);
+    expect(result.project.tariff).toEqual(v1.tariff);
+    expect(result.project.climate).toMatchObject({ coldestC: 0, warmestC: 8, groundC: 10 });
+    result.project.house.floors.forEach((floor, f) =>
+      floor.rooms.forEach((room, r) => {
+        const old = v1.house.floors[f].rooms[r];
+        expect(roomArea(room)).toBeCloseTo(old.areaM2, 10);
+        expect(room).toMatchObject({ id: old.id, name: old.name, ceilingHeightM: old.ceilingHeightM, appliances: old.appliances });
+        expect(room).toMatchObject({ insulation: "medium", targetTempC: 21 });
+        expect(room.walls.map((w) => w.outside)).toEqual([true, true, false, false]);
+      }),
+    );
   });
 
   it("keep the energy, cost and peak that version 1 calculated", () => {
@@ -67,6 +78,33 @@ describe("houses saved by version 1", () => {
   it("a file from a newer version says so", () => {
     const result = projectFromJson(JSON.stringify({ ...exampleProject(), schemaVersion: 99 }));
     expect(result.ok ? [] : result.errors).toEqual([expect.stringContaining("newer version")]);
+  });
+});
+
+describe("houses saved by version 2", () => {
+  it("give the same results: only rounding windows to whole centimetres may differ", () => {
+    const result = projectFromJson(JSON.stringify(v2));
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    const day = simulateDay(result.project);
+    // Recorded from the version 2 engine: total, cost, then room id -> heating kWh, highest °C, heat needed W.
+    expect(Math.abs(day.totalKWh / 57.05320741923336 - 1)).toBeLessThan(0.002);
+    expect(Math.abs(day.dailyCost / 15.974898077385342 - 1)).toBeLessThan(0.002);
+    const recorded: Record<string, [number, number, number]> = {
+      "r-cellar": [4.866998604715788, 12, 273.18181702796386],
+      "r-kitchen": [9.206898190790518, 22.408810789673552, 642.7226680939444],
+      "r-living": [6.997353158243144, 21, 1057.9915709273919],
+      "r-bath": [7.809694581375854, 23.531859023184484, 373.2971700181146],
+      "r-garage": [2.5987217630977053, 8.17915911585145, 377.05626810811293],
+      "r-bedroom": [6.68234933954703, 19, 350.1126127691541],
+      "r-kids": [7.620941781463317, 21, 378.01123717748334],
+    };
+    expect(day.rooms.map((r) => r.id).sort()).toEqual(Object.keys(recorded).sort());
+    for (const { id, heat } of day.rooms) {
+      const [kWh, maxC, neededW] = recorded[id];
+      expect(Math.abs(heat.heatingKWh / kWh - 1)).toBeLessThan(0.005);
+      expect(Math.abs(heat.maxC - maxC)).toBeLessThan(0.01);
+      expect(Math.abs(heat.neededHeatW / neededW - 1)).toBeLessThan(0.005);
+    }
   });
 });
 

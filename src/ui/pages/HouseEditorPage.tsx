@@ -1,19 +1,33 @@
 import { useState } from "react";
-import { APPLIANCE_TYPES, isClimateAppliance, type AcMode, type Appliance, type ApplianceType, type Floor, type Project, type Room } from "../../engine";
-import { PRESETS, TYPE_LABELS } from "../../domain/presets";
-import { OUTDOOR_RANGE } from "../../domain/validate";
+import {
+  APPLIANCE_TYPES,
+  SEASONS,
+  canUseSource,
+  daylightHours,
+  isClimateAppliance,
+  roomArea,
+  type AcMode,
+  type HeatSource,
+  type HeatSourceKind,
+  type Season,
+  type Appliance, type ApplianceType, type Floor, type Project, type Room } from "../../engine";
+import { PRESETS, SOURCE_LABELS, TYPE_LABELS } from "../../domain/presets";
+import { HEIGHT_RANGE, OUTDOOR_RANGE, SUNSHINE_RANGE, WALL_RANGE, WARM_HOURS_RANGE } from "../../domain/validate";
 import type { ProjectAction } from "../state/projectReducer";
 import { NumberField, TextField } from "../components/fields";
+import { HeatSourcesCard } from "../components/HeatSourcesCard";
 import { InfoTip } from "../components/InfoTip";
-import { RoomHeatFields } from "../components/RoomHeatFields";
+import { RoomHeatFields, wallsText } from "../components/RoomHeatFields";
 import { ScheduleEditor } from "../components/ScheduleEditor";
+import { SEASON_LABELS } from "../glossary";
 
 interface Props {
   project: Project;
   dispatch: (action: ProjectAction) => void;
+  onOpenRoom: (roomId: string) => void;
 }
 
-export function HouseEditorPage({ project, dispatch }: Props) {
+export function HouseEditorPage({ project, dispatch, onOpenRoom }: Props) {
   const { house } = project;
   const floors = [...house.floors].sort((a, b) => b.level - a.level);
 
@@ -23,15 +37,16 @@ export function HouseEditorPage({ project, dispatch }: Props) {
         <TextField label="House name" value={house.name} onChange={(name) => dispatch({ type: "renameHouse", name })} />
         <span className="muted small">
           {house.floors.length} floor(s), {house.floors.reduce((n, f) => n + f.rooms.length, 0)} room(s),{" "}
-          {house.floors.reduce((m2, f) => m2 + f.rooms.reduce((s, r) => s + r.areaM2, 0), 0)} m²
+          {house.floors.reduce((m2, f) => m2 + f.rooms.reduce((s, r) => s + roomArea(r), 0), 0).toFixed(1)} m²
         </span>
       </section>
 
       <ClimateCard climate={project.climate} dispatch={dispatch} />
+      <HeatSourcesCard project={project} dispatch={dispatch} />
 
       {floors.length === 0 && <p className="empty">This house has no floors yet. Add one to start.</p>}
       {floors.map((floor) => (
-        <FloorCard key={floor.id} floor={floor} floors={floors} dispatch={dispatch} />
+        <FloorCard key={floor.id} floor={floor} floors={floors} sources={house.heatSources} dispatch={dispatch} onOpenRoom={onOpenRoom} />
       ))}
 
       <button type="button" className="button" onClick={() => dispatch({ type: "addFloor" })}>
@@ -45,13 +60,47 @@ function ClimateCard({ climate, dispatch }: { climate: Project["climate"]; dispa
   const set = (patch: Partial<Project["climate"]>) => dispatch({ type: "setClimate", patch });
   return (
     <section className="card">
-      <h2>Temperatures outside</h2>
+      <h2>Weather on the day you want to look at</h2>
       <div className="climate-fields">
         <NumberField label="Coldest of the day" info="outdoorTemp" unit="°C" value={climate.coldestC} {...OUTDOOR_RANGE} onChange={(coldestC) => set({ coldestC })} />
         <NumberField label="Warmest of the day" unit="°C" value={climate.warmestC} {...OUTDOOR_RANGE} onChange={(warmestC) => set({ warmestC })} />
+        <NumberField
+          label="Stays that warm for"
+          info="warmHours"
+          unit="h"
+          value={climate.warmHours}
+          {...WARM_HOURS_RANGE}
+          onChange={(warmHours) => set({ warmHours })}
+        />
+        <NumberField
+          label="Sunshine"
+          info="sunshine"
+          unit="h"
+          value={climate.sunshineHours}
+          {...SUNSHINE_RANGE}
+          onChange={(sunshineHours) => set({ sunshineHours })}
+        />
+        <span className="field">
+          <span className="label-row">
+            <label htmlFor="season">Time of year</label>
+            <InfoTip term="season" />
+          </span>
+          <select id="season" value={climate.season} onChange={(e) => set({ season: e.target.value as Season })}>
+            {SEASONS.map((s) => (
+              <option key={s} value={s}>
+                {SEASON_LABELS[s]}
+              </option>
+            ))}
+          </select>
+        </span>
         <NumberField label="Ground" info="groundTemp" unit="°C" value={climate.groundC} {...OUTDOOR_RANGE} onChange={(groundC) => set({ groundC })} />
       </div>
       {climate.coldestC > climate.warmestC && <p className="warning small">The coldest temperature is higher than the warmest one.</p>}
+      {climate.sunshineHours > daylightHours(climate.season) && (
+        <p className="muted small">
+          At this time of year the day has only about {Math.round(daylightHours(climate.season))} hours of light, so the app uses a completely clear day.
+        </p>
+      )}
     </section>
   );
 }
@@ -61,7 +110,13 @@ function confirmDelete(what: string, name: string, children: number, childName: 
   return window.confirm(`Delete ${what} "${name}" with its ${children} ${childName}?`);
 }
 
-function FloorCard({ floor, floors, dispatch }: { floor: Floor; floors: Floor[]; dispatch: Props["dispatch"] }) {
+interface FloorProps extends Omit<Props, "project"> {
+  floor: Floor;
+  floors: Floor[];
+  sources: HeatSource[];
+}
+
+function FloorCard({ floor, floors, sources, dispatch, onOpenRoom }: FloorProps) {
   return (
     <section className="card floor">
       <header className="floor-header">
@@ -90,7 +145,7 @@ function FloorCard({ floor, floors, dispatch }: { floor: Floor; floors: Floor[];
       {floor.rooms.length === 0 && <p className="empty">No rooms on this floor.</p>}
       <div className="rooms">
         {floor.rooms.map((room) => (
-          <RoomCard key={room.id} room={room} floors={floors} dispatch={dispatch} />
+          <RoomCard key={room.id} room={room} floors={floors} sources={sources} dispatch={dispatch} onOpenRoom={onOpenRoom} />
         ))}
       </div>
 
@@ -101,7 +156,7 @@ function FloorCard({ floor, floors, dispatch }: { floor: Floor; floors: Floor[];
   );
 }
 
-function RoomCard({ room, floors, dispatch }: { room: Room; floors: Floor[]; dispatch: Props["dispatch"] }) {
+function RoomCard({ room, floors, sources, dispatch, onOpenRoom }: Omit<FloorProps, "floor"> & { room: Room }) {
   const [presetType, setPresetType] = useState<ApplianceType>("kettle");
   const updateRoom = (patch: Partial<Omit<Room, "id" | "appliances">>) =>
     dispatch({ type: "updateRoom", roomId: room.id, patch });
@@ -110,16 +165,18 @@ function RoomCard({ room, floors, dispatch }: { room: Room; floors: Floor[]; dis
     <article className="room">
       <header className="room-header">
         <TextField label="Room name" className="grow" value={room.name} onChange={(name) => updateRoom({ name })} />
-        <NumberField label="Area" unit="m²" value={room.areaM2} above={0} step={0.5} onChange={(areaM2) => updateRoom({ areaM2 })} />
+        <NumberField label="Length" unit="m" value={room.lengthM} {...WALL_RANGE} step={0.1} decimals={2} onChange={(lengthM) => updateRoom({ lengthM })} />
+        <NumberField label="Width" unit="m" value={room.widthM} {...WALL_RANGE} step={0.1} decimals={2} onChange={(widthM) => updateRoom({ widthM })} />
         <NumberField
-          label="Ceiling height"
+          label="Wall height"
           unit="m"
           value={room.ceilingHeightM}
-          above={0}
+          {...HEIGHT_RANGE}
           step={0.1}
+          decimals={2}
           onChange={(ceilingHeightM) => updateRoom({ ceilingHeightM })}
         />
-        <span className="muted small volume">{(room.areaM2 * room.ceilingHeightM).toFixed(1)} m³</span>
+        <span className="muted small volume">{roomArea(room).toFixed(1)} m²</span>
         <button
           type="button"
           className="button danger small-button"
@@ -130,6 +187,13 @@ function RoomCard({ room, floors, dispatch }: { room: Room; floors: Floor[]; dis
           Delete room
         </button>
       </header>
+
+      <div className="room-open">
+        <button type="button" className="button" onClick={() => onOpenRoom(room.id)}>
+          Open room view
+        </button>
+        <span className="muted small">{wallsText(room)}. Change walls, windows and people there.</span>
+      </div>
 
       <RoomHeatFields room={room} floors={floors} dispatch={dispatch} />
 
@@ -153,7 +217,7 @@ function RoomCard({ room, floors, dispatch }: { room: Room; floors: Floor[]; dis
           </thead>
           <tbody>
             {room.appliances.map((appliance) => (
-              <ApplianceRow key={appliance.id} appliance={appliance} dispatch={dispatch} />
+              <ApplianceRow key={appliance.id} appliance={appliance} sources={sources} dispatch={dispatch} />
             ))}
           </tbody>
         </table>
@@ -184,7 +248,13 @@ function RoomCard({ room, floors, dispatch }: { room: Room; floors: Floor[]; dis
   );
 }
 
-function ApplianceRow({ appliance, dispatch }: { appliance: Appliance; dispatch: Props["dispatch"] }) {
+interface ApplianceProps {
+  appliance: Appliance;
+  sources: HeatSource[];
+  dispatch: Props["dispatch"];
+}
+
+function ApplianceRow({ appliance, sources, dispatch }: ApplianceProps) {
   const update = (patch: Partial<Omit<Appliance, "id">>) => dispatch({ type: "updateAppliance", applianceId: appliance.id, patch });
   const changeType = (type: ApplianceType) =>
     update({ type, ...(isClimateAppliance(type) && appliance.thermostat === undefined && { thermostat: true }) });
@@ -202,6 +272,21 @@ function ApplianceRow({ appliance, dispatch }: { appliance: Appliance; dispatch:
             </option>
           ))}
         </select>
+        {canUseSource(appliance.type) && sources.length > 0 && (
+          <select
+            aria-label="Runs on"
+            className="ac-mode"
+            value={appliance.source ?? ""}
+            onChange={(e) => update({ source: (e.target.value || undefined) as HeatSourceKind | undefined })}
+          >
+            <option value="">on electricity</option>
+            {sources.map((s) => (
+              <option key={s.kind} value={s.kind}>
+                on {SOURCE_LABELS[s.kind].toLowerCase()}
+              </option>
+            ))}
+          </select>
+        )}
         {appliance.type === "ac" && (
           <select
             aria-label="Air conditioner heats or cools"

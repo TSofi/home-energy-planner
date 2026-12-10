@@ -3,28 +3,65 @@
  * this is exactly what is stored and what an exported file contains.
  */
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export interface Project {
   schemaVersion: typeof SCHEMA_VERSION;
   house: House;
   tariff: Tariff;
   climate: Climate;
+  options: ModelOptions;
 }
 
-/** Temperatures outside the house, entered by the user, in °C. */
+/** Heat the user can include in the simulation or leave out. */
+export interface ModelOptions {
+  sun: boolean;
+  people: boolean;
+}
+
+/** Weather on the simulated day, entered by the user. Temperatures in °C. */
 export interface Climate {
   /** Coldest outdoor temperature of the day (reached around 05:00). */
   coldestC: number;
   /** Warmest outdoor temperature of the day (reached around 15:00). */
   warmestC: number;
+  /** How many hours it stays at the warmest temperature, around 15:00. 0 = only a moment. */
+  warmHours: number;
+  /** Hours of sunshine, as in a weather forecast. 0 = overcast all day. */
+  sunshineHours: number;
+  /** Decides how high the sun stands and how long the day is. */
+  season: Season;
   /** Ground under the house; nearly constant over a day. */
   groundC: number;
+}
+
+export const SEASONS = ["winter", "spring", "summer"] as const;
+/** "spring" stands for spring and autumn: the sun is equally high. */
+export type Season = (typeof SEASONS)[number];
+
+export const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+export type Compass = (typeof COMPASS)[number];
+
+export const HEAT_SOURCE_KINDS = ["gas", "oil", "pellets", "wood", "district", "heat_pump"] as const;
+export type HeatSourceKind = (typeof HEAT_SOURCE_KINDS)[number];
+
+/** A heat source of the house besides plain electric heating. At most one of each kind. */
+export interface HeatSource {
+  kind: HeatSourceKind;
+  /** Price of one `unit` of fuel in EUR. Not used for a heat pump, which runs on electricity. */
+  pricePerUnit: number;
+  /** One of FUEL_UNITS[kind], e.g. "m³" or "kWh" for gas. Empty for a heat pump. */
+  unit: string;
+  /** Heat that reaches the rooms per kWh of fuel (or of electricity, for a heat pump). */
+  efficiency: number;
 }
 
 export interface House {
   id: string;
   name: string;
+  /** Where the top wall of every room plan faces; the other walls follow clockwise. */
+  topFaces: Compass;
+  heatSources: HeatSource[];
   floors: Floor[];
 }
 
@@ -39,14 +76,50 @@ export interface Floor {
 export interface Room {
   id: string;
   name: string;
-  areaM2: number;
+  /** Inside length of the top and bottom wall. */
+  lengthM: number;
+  /** Inside length of the left and right wall. */
+  widthM: number;
   ceilingHeightM: number;
   insulation: InsulationLevel;
-  /** How many of the room's four walls face outdoors, 0-4. */
-  outsideWalls: number;
+  /** Always four: top, right, bottom, left on the room plan. */
+  walls: Wall[];
+  people: People;
   /** The temperature the user wants in this room; thermostats aim for it. */
   targetTempC: number;
   appliances: Appliance[];
+}
+
+export interface Wall {
+  /** Outdoors on the other side; false = another room. Only outside walls can have windows. */
+  outside: boolean;
+  windows: RoomWindow[];
+}
+
+export const GLASS_TYPES = ["single", "double_old", "double", "triple"] as const;
+export type GlassType = (typeof GLASS_TYPES)[number];
+export const SHADE_TYPES = ["none", "inside", "outside"] as const;
+export type ShadeType = (typeof SHADE_TYPES)[number];
+
+/** Sizes and position in centimetres, seen from inside the room. */
+export interface RoomWindow {
+  id: string;
+  widthCm: number;
+  heightCm: number;
+  /** From the left corner of the wall to the window. */
+  fromLeftCm: number;
+  /** From the floor to the bottom of the window. */
+  sillCm: number;
+  glass: GlassType;
+  /** Curtains or blinds inside, or shutters outside. Closed when it gets too warm. */
+  shade: ShadeType;
+}
+
+/** People who are usually in the room, and when. */
+export interface People {
+  adults: number;
+  children: number;
+  schedule: TimeRange[];
 }
 
 export const INSULATION_LEVELS = ["low", "medium", "high"] as const;
@@ -64,6 +137,7 @@ export const APPLIANCE_TYPES = [
   "floor_heating",
   "heater",
   "garage_heater",
+  "wood_stove",
   "other",
 ] as const;
 
@@ -73,7 +147,10 @@ export interface Appliance {
   id: string;
   name: string;
   type: ApplianceType;
-  /** Power drawn while switched on, in watts. */
+  /**
+   * Power while switched on, in watts. Electricity, unless the appliance runs on
+   * a heat source of the house: then it is the heat it gives.
+   */
   powerW: number;
   /** Power drawn while switched off (standby), in watts. */
   standbyW: number;
@@ -87,6 +164,8 @@ export interface Appliance {
   thermostat?: boolean;
   /** Only for type "ac". Absent means "cool". */
   acMode?: AcMode;
+  /** Only for appliances in SOURCE_TYPES: what it runs on. Absent means electricity. */
+  source?: HeatSourceKind;
 }
 
 export type AcMode = "cool" | "heat";
@@ -124,9 +203,17 @@ export interface ApplianceResult {
    * time: 24 h at half power counts as 12 h, so it can be a fraction.
    */
   onMinutes: number;
+  /** What it runs on when that is not plain electricity. */
+  source?: HeatSourceKind;
+  /** Electricity. */
   kWh: number;
+  /** Energy in the fuel it burns (or district heat it takes). */
+  fuelKWh: number;
+  /** Electricity and fuel together. */
   cost: number;
-  /** Power per minute of the day, 1440 values in watts. */
+  /** Share of full power per minute, 0-1; 1440 values. */
+  share: number[];
+  /** Electric power per minute of the day, 1440 values in watts. */
   profileW: number[];
 }
 
@@ -136,6 +223,7 @@ export interface RoomResult {
   floorId: string;
   floorName: string;
   kWh: number;
+  fuelKWh: number;
   cost: number;
   heat: RoomHeatResult;
 }
@@ -144,14 +232,41 @@ export interface RoomHeatResult {
   targetTempC: number;
   /** Room temperature at the end of each minute, 1440 values in °C. */
   tempC: number[];
+  /** Temperature of the warm floor, for rooms with floor heating. */
+  floorTempC?: number[];
   minC: number;
   maxC: number;
   /** Electricity used by this room's heating and cooling appliances. */
   heatingKWh: number;
+  /** Fuel energy used by them. */
+  heatingFuelKWh: number;
+  /** Heat entering the room per minute, 1440 values in watts each. */
+  gains: RoomGains;
   /** Heat needed to hold targetTempC at the coldest moment of the day, in watts. */
   neededHeatW: number;
   /** Heat all the room's heating appliances can give together, in watts. */
   availableHeatW: number;
+  /** Heat its air conditioners can take out of the room together, in watts. */
+  availableCoolW: number;
+}
+
+export interface RoomGains {
+  /** From heating appliances; negative while an air conditioner cools. */
+  heatersW: number[];
+  /** Waste heat of lamps, TV, fridge, cooking. */
+  appliancesW: number[];
+  peopleW: number[];
+  /** Through the windows, and through walls and roof warmed by the sun. */
+  sunW: number[];
+}
+
+export interface FuelResult {
+  kind: HeatSourceKind;
+  kWh: number;
+  /** In `unit`, e.g. 4.2 m³. */
+  amount: number;
+  unit: string;
+  cost: number;
 }
 
 export interface DayResult {
@@ -161,7 +276,11 @@ export interface DayResult {
   outsideC: number[];
   appliances: ApplianceResult[];
   rooms: RoomResult[];
+  /** Electricity. */
   totalKWh: number;
+  /** Fuels and district heat; a heat pump is part of totalKWh. */
+  fuels: FuelResult[];
+  electricityCost: number;
   /** Part of totalKWh used for heating and cooling rooms. */
   heatingKWh: number;
   peakW: number;
@@ -172,6 +291,7 @@ export interface DayResult {
    * on at the same moment. totalW uses their average, so this can be higher than peakW.
    */
   worstCasePeakW: number;
+  /** Electricity and fuels. */
   dailyCost: number;
   monthlyCost: number;
   daysPerMonth: number;

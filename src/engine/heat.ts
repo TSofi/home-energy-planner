@@ -1,14 +1,20 @@
-import { hasThermostat, heatPerWatt, isClimateAppliance, isCooling } from "./heatSources";
+import { ADULT_HEAT_W, CHILD_HEAT_W, hasThermostat, heatPerWatt, isClimateAppliance, isCooling } from "./applianceHeat";
+import { roomArea } from "./room";
+import { shadeClosed, sunOnRoom, type RoomSun, type SunMinute } from "./sun";
 import {
   HEATED_FLOOR_TO_ROOM_U,
+  LOSS_PARTS,
   advance,
   buildThermalNetwork,
   heatFlowInto,
+  heatFlows,
   stepsPerMinute,
+  toFastNetwork,
+  type LossPart,
   type ThermalNetwork,
 } from "./thermalNetwork";
 import { MINUTES_PER_DAY, scheduleMask } from "./time";
-import type { Appliance, House, Room } from "./types";
+import type { Appliance, DayResult, House, Room, RoomGains } from "./types";
 
 /**
  * A thermostat keeps a heated floor at most this much warmer than the wanted room
@@ -27,6 +33,14 @@ export interface HeatDay {
   floorTempC: Map<string, number[]>;
   /** Share of full power per minute (0-1), by appliance id, for thermostat appliances only. */
   duty: Map<string, number[]>;
+  /** Heat entering each room, by room id. */
+  gains: Map<string, RoomGains>;
+}
+
+/** Heat besides the appliances. Leave a part out and it is not counted. */
+export interface HeatDayOptions {
+  sun?: SunMinute[];
+  people?: boolean;
 }
 
 interface Controlled {
@@ -41,6 +55,12 @@ interface RoomPlan {
   room: Room;
   node: number;
   floor: number | undefined;
+  /** W/K between the warm floor and the room. */
+  floorToRoom: number;
+  /** Heating appliances without thermostat, per minute; part of fixedRoomW / fixedFloorW. */
+  plainHeatW: number[];
+  gains: RoomGains;
+  sun: RoomSun | undefined;
   /** Heat that does not depend on the room temperature, per minute. */
   fixedRoomW: number[];
   fixedFloorW: number[];
@@ -51,13 +71,33 @@ interface RoomPlan {
   plainCoolers: Controlled[];
 }
 
-function planRoom(room: Room, net: ThermalNetwork): RoomPlan {
+const zeros = () => new Array<number>(MINUTES_PER_DAY).fill(0);
+
+/** Heat given by the people in a room, per minute. */
+export function peopleHeatW(room: Room): number[] {
+  const watts = room.people.adults * ADULT_HEAT_W + room.people.children * CHILD_HEAT_W;
+  return Array.from(scheduleMask(room.people.schedule), (here) => here * watts);
+}
+
+function planRoom(room: Room, house: House, net: ThermalNetwork, options: HeatDayOptions): RoomPlan {
+  const node = net.roomNode.get(room.id)!;
+  const floor = net.floorNode.get(room.id);
+  const gains: RoomGains = {
+    heatersW: zeros(),
+    appliancesW: zeros(),
+    peopleW: options.people ? peopleHeatW(room) : zeros(),
+    sunW: zeros(),
+  };
   const plan: RoomPlan = {
     room,
-    node: net.roomNode.get(room.id)!,
-    floor: net.floorNode.get(room.id),
-    fixedRoomW: new Array<number>(MINUTES_PER_DAY).fill(0),
-    fixedFloorW: new Array<number>(MINUTES_PER_DAY).fill(0),
+    node,
+    floor,
+    floorToRoom: net.nodes[node].links.find((l) => l.node === floor)?.conductance ?? 0,
+    plainHeatW: zeros(),
+    gains,
+    sun: options.sun && sunOnRoom(room, house.topFaces, options.sun, net.wallLoss.get(room.id)!, net.roofLoss.get(room.id)!),
+    fixedRoomW: [...gains.peopleW],
+    fixedFloorW: zeros(),
     heaters: [],
     floorHeaters: [],
     coolers: [],
@@ -66,7 +106,7 @@ function planRoom(room: Room, net: ThermalNetwork): RoomPlan {
   for (const appliance of room.appliances) {
     const mask = scheduleMask(appliance.schedule);
     const heatW = appliance.powerW * heatPerWatt(appliance);
-    const controlled = { appliance, heatW: Math.abs(heatW), mask, duty: new Array<number>(MINUTES_PER_DAY).fill(0) };
+    const controlled = { appliance, heatW: Math.abs(heatW), mask, duty: zeros() };
     if (isCooling(appliance)) {
       (hasThermostat(appliance) ? plan.coolers : plan.plainCoolers).push(controlled);
     } else if (hasThermostat(appliance)) {
@@ -75,7 +115,12 @@ function planRoom(room: Room, net: ThermalNetwork): RoomPlan {
       const target = appliance.type === "floor_heating" ? plan.fixedFloorW : plan.fixedRoomW;
       // Standby power of lamps, TVs etc. is heat as well.
       const idle = isClimateAppliance(appliance.type) ? 0 : appliance.standbyW * heatPerWatt(appliance);
-      for (let m = 0; m < MINUTES_PER_DAY; m++) target[m] += mask[m] ? heatW : idle;
+      const group = isClimateAppliance(appliance.type) ? plan.plainHeatW : gains.appliancesW;
+      for (let m = 0; m < MINUTES_PER_DAY; m++) {
+        const watts = mask[m] ? heatW : idle;
+        target[m] += watts;
+        group[m] += watts;
+      }
     }
   }
   return plan;
@@ -101,31 +146,36 @@ function run(group: Controlled[], neededW: number, minute: number, weight: numbe
  * Thermostats are modelled as running at partial power (the average of a real
  * one that switches on and off).
  */
-export function simulateHeatDay(house: House, outsideC: readonly number[], groundC: number): HeatDay {
+export function simulateHeatDay(house: House, outsideC: readonly number[], groundC: number, options: HeatDayOptions = {}): HeatDay {
   const net = buildThermalNetwork(house);
-  const plans = house.floors.flatMap((f) => f.rooms).map((room) => planRoom(room, net));
+  const fast = toFastNetwork(net);
+  const plans = house.floors.flatMap((f) => f.rooms).map((room) => planRoom(room, house, net, options));
   const temps = new Float64Array(net.nodes.length);
   for (const p of plans) {
     temps[p.node] = p.room.targetTempC;
     if (p.floor !== undefined) temps[p.floor] = p.room.targetTempC;
   }
 
-  const tempC = new Map(plans.map((p) => [p.room.id, new Array<number>(MINUTES_PER_DAY).fill(0)]));
-  const floorTempC = new Map(
-    plans.filter((p) => p.floor !== undefined).map((p) => [p.room.id, new Array<number>(MINUTES_PER_DAY).fill(0)]),
-  );
+  const tempC = new Map(plans.map((p) => [p.room.id, zeros()]));
+  const floorTempC = new Map(plans.filter((p) => p.floor !== undefined).map((p) => [p.room.id, zeros()]));
   const steps = stepsPerMinute(net);
   const seconds = 60 / steps;
   const heatW = new Float64Array(net.nodes.length);
+  const flows = new Float64Array(net.nodes.length);
 
   for (let day = 0; day < MAX_DAYS && plans.length > 0; day++) {
     const start = Float64Array.from(temps);
-    for (const p of plans) for (const c of [...p.heaters, ...p.floorHeaters, ...p.coolers]) c.duty.fill(0);
+    for (const p of plans) {
+      for (const c of [...p.heaters, ...p.floorHeaters, ...p.coolers]) c.duty.fill(0);
+      p.gains.heatersW.fill(0);
+      p.gains.sunW.fill(0);
+    }
 
     for (let minute = 0; minute < MINUTES_PER_DAY; minute++) {
       for (let step = 0; step < steps; step++) {
-        for (const p of plans) controlRoom(p, net, temps, heatW, outsideC[minute], groundC, minute, seconds, 1 / steps);
-        advance(net, temps, heatW, outsideC[minute], groundC, seconds);
+        heatFlows(fast, temps, outsideC[minute], groundC, flows);
+        for (const p of plans) controlRoom(p, fast.capacity, temps, flows, heatW, outsideC[minute], minute, seconds, 1 / steps);
+        advance(fast, temps, flows, heatW, seconds);
       }
       for (const p of plans) {
         tempC.get(p.room.id)![minute] = temps[p.node];
@@ -139,51 +189,57 @@ export function simulateHeatDay(house: House, outsideC: readonly number[], groun
   for (const p of plans) {
     for (const c of [...p.heaters, ...p.floorHeaters, ...p.coolers]) duty.set(c.appliance.id, c.duty);
   }
-  return { tempC, floorTempC, duty };
+  return { tempC, floorTempC, duty, gains: new Map(plans.map((p) => [p.room.id, p.gains])) };
 }
 
 /** Decides the heat put into the room (and its warm floor) for the next step. */
 function controlRoom(
   p: RoomPlan,
-  net: ThermalNetwork,
+  capacity: Float64Array,
   temps: Float64Array,
+  flows: Float64Array,
   heatW: Float64Array,
   outsideC: number,
-  groundC: number,
   minute: number,
   seconds: number,
   weight: number,
 ): void {
-  const room = net.nodes[p.node];
+  const roomCapacity = capacity[p.node];
   const t = temps[p.node];
   const missing = p.room.targetTempC - t;
-  const flow = heatFlowInto(net, temps, p.node, outsideC, groundC) + p.fixedRoomW[minute];
+  let sun = 0;
+  if (p.sun) {
+    const closed = shadeClosed(t, outsideC, p.room.targetTempC);
+    sun = p.sun.shellW[minute] + (1 - closed) * p.sun.openW[minute] + closed * p.sun.closedW[minute];
+    p.gains.sunW[minute] += sun * weight;
+  }
+  const given = p.fixedRoomW[minute] + sun;
+  const flow = flows[p.node] + given;
+  let fromHeaters = p.plainHeatW[minute];
 
   if (p.floor !== undefined) {
-    const floor = net.nodes[p.floor];
     const floorT = temps[p.floor];
-    const toRoom = floorConductance(net, p);
+    const toRoom = p.floorToRoom;
     // Heat the floor has to give the room, and how warm it must be for that.
     const withoutFloor = flow - toRoom * (floorT - t);
-    const wanted = (room.capacity * missing) / FLOOR_RESPONSE_SECONDS - withoutFloor;
+    const wanted = (roomCapacity * missing) / FLOOR_RESPONSE_SECONDS - withoutFloor;
     const floorTarget = Math.min(p.room.targetTempC + MAX_FLOOR_ABOVE_ROOM_C, t + Math.max(0, wanted) / toRoom);
-    const floorFlow = heatFlowInto(net, temps, p.floor, outsideC, groundC) + p.fixedFloorW[minute];
-    const needed = wanted > 0 ? (floor.capacity * (floorTarget - floorT)) / seconds - floorFlow : 0;
-    heatW[p.floor] = p.fixedFloorW[minute] + run(p.floorHeaters, needed, minute, weight);
+    const floorFlow = flows[p.floor] + p.fixedFloorW[minute];
+    const needed = wanted > 0 ? (capacity[p.floor] * (floorTarget - floorT)) / seconds - floorFlow : 0;
+    const heat = run(p.floorHeaters, needed, minute, weight);
+    heatW[p.floor] = p.fixedFloorW[minute] + heat;
+    fromHeaters += heat;
   }
 
   // Heat that brings the room exactly to the wanted temperature in this step.
-  const needed = (room.capacity * missing) / seconds - flow;
-  let heat = p.fixedRoomW[minute] + run(p.heaters, needed, minute, weight);
+  const needed = (roomCapacity * missing) / seconds - flow;
+  let heat = run(p.heaters, needed, minute, weight);
   if (needed < 0) {
     const cooled = run(p.coolers, -needed, minute, weight);
     heat -= cooled + run(p.plainCoolers, -needed - cooled, minute, 0);
   }
-  heatW[p.node] = heat;
-}
-
-function floorConductance(net: ThermalNetwork, p: RoomPlan): number {
-  return net.nodes[p.node].links.find((l) => l.node === p.floor)!.conductance;
+  heatW[p.node] = given + heat;
+  p.gains.heatersW[minute] += (fromHeaters + heat) * weight;
 }
 
 /** Heat needed to hold every room at its wanted temperature at a given outdoor temperature, by room id. */
@@ -213,10 +269,14 @@ export function availableHeatW(room: Room): number {
     } else air += watts;
   }
   if (floorLimited) {
-    floor = Math.min(floor, MAX_FLOOR_ABOVE_ROOM_C * room.areaM2 * HEATED_FLOOR_TO_ROOM_U);
+    floor = Math.min(floor, MAX_FLOOR_ABOVE_ROOM_C * roomArea(room) * HEATED_FLOOR_TO_ROOM_U);
   }
   return air + floor;
 }
+
+/** Heat the air conditioners of a room can take out together, ignoring their schedules. */
+export const availableCoolW = (room: Room): number =>
+  room.appliances.filter(isCooling).reduce((sum, a) => sum - a.powerW * heatPerWatt(a), 0);
 
 export interface CoolingOptions {
   outsideC: number;
@@ -234,12 +294,57 @@ export function simulateCooling(house: House, { outsideC, groundC, hours }: Cool
   const rooms = house.floors.flatMap((f) => f.rooms);
   const target = new Map(rooms.map((r) => [r.id, r.targetTempC]));
   const temps = Float64Array.from(net.nodes, (n) => target.get(n.roomId)!);
+  const fast = toFastNetwork(net);
+  const flows = new Float64Array(net.nodes.length);
   const noHeat = new Float64Array(net.nodes.length);
   const steps = stepsPerMinute(net);
   const result = new Map(rooms.map((r) => [r.id, [r.targetTempC]]));
   for (let minute = 0; minute < hours * 60; minute++) {
-    for (let s = 0; s < steps; s++) advance(net, temps, noHeat, outsideC, groundC, 60 / steps);
+    for (let s = 0; s < steps; s++) {
+      heatFlows(fast, temps, outsideC, groundC, flows);
+      advance(fast, temps, flows, noHeat, 60 / steps);
+    }
     for (const r of rooms) result.get(r.id)!.push(temps[net.roomNode.get(r.id)!]);
   }
   return result;
+}
+
+/** One line of the heat balance of a room: positive = heat comes in, negative = heat goes out. */
+export interface BalanceItem {
+  part: "heaters" | "sun" | "people" | "appliances" | LossPart | "neighbours";
+  watts: number;
+}
+
+/** Where the heat of a room comes from and goes to in one minute of a simulated day. */
+export function heatBalance(house: House, result: DayResult, groundC: number, roomId: string, minute: number): BalanceItem[] {
+  const net = buildThermalNetwork(house);
+  const temp = new Map(result.rooms.map((r) => [r.id, r.heat]));
+  const heat = temp.get(roomId);
+  if (!heat) return [];
+  const tempOf = (index: number) => {
+    const { roomId: id, part } = net.nodes[index];
+    const h = temp.get(id)!;
+    return (part === "floor" ? (h.floorTempC ?? h.tempC) : h.tempC)[minute];
+  };
+  const outside = new Map<LossPart, number>();
+  let neighbours = 0;
+  for (const index of [net.roomNode.get(roomId), net.floorNode.get(roomId)]) {
+    if (index === undefined) continue;
+    const t = tempOf(index);
+    for (const l of net.nodes[index].losses) {
+      const other = l.to === "ground" ? groundC : result.outsideC[minute];
+      outside.set(l.part, (outside.get(l.part) ?? 0) + l.conductance * (other - t));
+    }
+    for (const l of net.nodes[index].links) {
+      if (net.nodes[l.node].roomId !== roomId) neighbours += l.conductance * (tempOf(l.node) - t);
+    }
+  }
+  return [
+    { part: "heaters", watts: heat.gains.heatersW[minute] },
+    { part: "sun", watts: heat.gains.sunW[minute] },
+    { part: "people", watts: heat.gains.peopleW[minute] },
+    { part: "appliances", watts: heat.gains.appliancesW[minute] },
+    ...LOSS_PARTS.map((part): BalanceItem => ({ part, watts: outside.get(part) ?? 0 })),
+    { part: "neighbours", watts: neighbours },
+  ];
 }

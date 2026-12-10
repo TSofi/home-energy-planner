@@ -6,11 +6,13 @@ import { exportFileName, projectFromJson, projectToJson } from "../storage/jsonT
 import { AdminPanel, adminEnabled } from "./components/AdminPanel";
 import { HouseEditorPage } from "./pages/HouseEditorPage";
 import { ResultsPage } from "./pages/ResultsPage";
+import { RoomPage } from "./pages/RoomPage";
 import { TariffPage } from "./pages/TariffPage";
 import { useProject } from "./state/useProject";
 
 const TABS = [
   { id: "house", label: "House" },
+  { id: "room", label: "Room view" },
   { id: "tariff", label: "Tariff" },
   { id: "results", label: "Results" },
 ] as const;
@@ -20,6 +22,7 @@ type TabId = (typeof TABS)[number]["id"];
 export function App({ repository }: { repository: HouseRepository }) {
   const { project, dispatch, state, saveError } = useProject(repository);
   const [tab, setTab] = useState<TabId>("house");
+  const [roomId, setRoomId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -117,9 +120,20 @@ export function App({ repository }: { repository: HouseRepository }) {
       {adminEnabled() && <AdminPanel project={project} onReplace={(next) => dispatch({ type: "replace", project: next })} />}
 
       <main>
-        {tab === "house" && <HouseEditorPage project={project} dispatch={dispatch} />}
+        {tab === "house" && (
+          <HouseEditorPage
+            project={project}
+            dispatch={dispatch}
+            onOpenRoom={(id) => {
+              setRoomId(id);
+              setTab("room");
+              window.scrollTo(0, 0);
+            }}
+          />
+        )}
+        {tab === "room" && <RoomPage project={project} dispatch={dispatch} roomId={roomId} onRoom={setRoomId} />}
         {tab === "tariff" && <TariffPage project={project} dispatch={dispatch} />}
-        {tab === "results" && <ResultsPage project={project} />}
+        {tab === "results" && <ResultsPage project={project} dispatch={dispatch} />}
       </main>
 
       <footer className="app-footer muted small">Saved automatically in this browser.</footer>

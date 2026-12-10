@@ -19,16 +19,21 @@ interface NumberFieldProps {
   step?: number;
   unit?: string;
   hideLabel?: boolean;
+  /** Only whole numbers. */
+  integer?: boolean;
+  /** Shows at most this many decimals; the value keeps its precision until it is edited. */
+  decimals?: number;
   /** Adds an "i" button that explains this word. */
   info?: Term;
 }
 
-export function NumberField({ label, value, onChange, min, max, above, step = 1, unit, hideLabel, info }: NumberFieldProps) {
+export function NumberField({ label, value, onChange, min, max, above, step = 1, unit, hideLabel, info, integer, decimals = 6 }: NumberFieldProps) {
   const id = useId();
-  const [draft, setDraft] = useState(String(value));
+  const shown = String(Number(value.toFixed(decimals)));
+  const [draft, setDraft] = useState(shown);
 
   useEffect(() => {
-    if (Number(draft) !== value) setDraft(String(value));
+    if (Number(Number(draft).toFixed(decimals)) !== Number(shown) || draft.trim() === "") setDraft(shown);
   }, [value]);
 
   const isValid = (text: string) => {
@@ -36,6 +41,7 @@ export function NumberField({ label, value, onChange, min, max, above, step = 1,
     return (
       text.trim() !== "" &&
       Number.isFinite(n) &&
+      (!integer || Number.isInteger(n)) &&
       (min === undefined || n >= min) &&
       (max === undefined || n <= max) &&
       (above === undefined || n > above)
@@ -64,7 +70,7 @@ export function NumberField({ label, value, onChange, min, max, above, step = 1,
             setDraft(text);
             if (isValid(text)) onChange(Number(text));
           }}
-          onBlur={() => !valid && setDraft(String(value))}
+          onBlur={() => !valid && setDraft(shown)}
         />
         {unit && <span className="unit">{unit}</span>}
       </span>

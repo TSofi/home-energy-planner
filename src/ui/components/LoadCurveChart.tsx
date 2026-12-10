@@ -57,7 +57,7 @@ export function LoadCurveChart({ totalW }: Props) {
 
   return (
     <figure className="chart">
-      <figcaption className="chart-title">Total power over the day</figcaption>
+      <figcaption className="chart-title">Electric power over the day</figcaption>
       <div className="chart-frame">
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`Load curve, peak ${formatWatts(peak)}`}>
           {yTicks.map((v) => (

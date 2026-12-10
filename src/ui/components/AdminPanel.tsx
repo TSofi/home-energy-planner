@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SEASONS, fillTestData, randomHouse, type Season } from "../../domain/testData";
+import { SCENARIOS, fillTestData, randomHouse, type Scenario } from "../../domain/testData";
 import type { Project } from "../../engine";
 
 /**
@@ -18,20 +18,20 @@ interface Props {
 }
 
 export function AdminPanel({ project, onReplace }: Props) {
-  const [season, setSeason] = useState<Season>("winter");
+  const [scenario, setScenario] = useState<Scenario>("winter");
   const [history, setHistory] = useState<Project[]>([]);
-  const apply = (make: (season: Season, seed: number) => Project) => {
+  const apply = (make: (scenario: Scenario, seed: number) => Project) => {
     setHistory([...history, project]);
-    onReplace(make(season, 1 + Math.floor(Math.random() * 9999)));
+    onReplace(make(scenario, 1 + Math.floor(Math.random() * 9999)));
   };
 
   return (
     <section className="admin" aria-label="Admin tools">
       <strong>Admin</strong>
       <label>
-        Season{" "}
-        <select value={season} onChange={(e) => setSeason(e.target.value as Season)}>
-          {SEASONS.map((s) => (
+        Weather{" "}
+        <select value={scenario} onChange={(e) => setScenario(e.target.value as Scenario)}>
+          {SCENARIOS.map((s) => (
             <option key={s} value={s}>
               {s}
             </option>

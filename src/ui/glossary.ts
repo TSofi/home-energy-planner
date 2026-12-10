@@ -1,22 +1,22 @@
-import type { InsulationLevel } from "../engine";
+import type { Compass, GlassType, InsulationLevel, Season, ShadeType } from "../engine";
 
 /** Plain-language explanations behind the "i" buttons. */
 export const GLOSSARY = {
   insulation: {
     title: "Insulation",
     text: [
-      "How well the walls, windows, roof and floor keep the heat inside. You don't need to know the materials; pick what fits best:",
+      "How well the walls, roof and floor keep the heat inside. You don't need to know the materials; pick what fits best:",
       "Low: the room gets cold soon after the heating stops. Typical for an old house that was never renovated, or a simple garage.",
       "Medium: an ordinary house, or an older one that was partly renovated.",
       "High: a new or well-renovated house. The room warms up faster and stays warm on about 30% of the heating a low-insulation room needs.",
-      "Not sure? Choose Medium.",
+      "Not sure? Choose Medium. Windows have their own setting in the room view.",
     ],
   },
   outsideWalls: {
     title: "Outside walls",
     text: [
-      "Count the walls of this room that have outdoors on the other side. A corner room usually has 2, a room in the middle of the house 1, a garage next to the house 3.",
-      "More outside walls means more heat is lost.",
+      "Tick it when the garden, the street or a terrace is on the other side of the wall. A corner room usually has 2 outside walls, a room in the middle of the house 1.",
+      "Outside walls lose heat, and only they can have windows.",
     ],
   },
   targetTemp: {
@@ -31,6 +31,88 @@ export const GLOSSARY = {
     text: [
       "The lowest and highest temperature outside on the day you want to look at. The weather forecast shows both.",
       "The app takes 05:00 as the coldest moment and 15:00 as the warmest.",
+    ],
+  },
+  warmHours: {
+    title: "Stays that warm for",
+    text: ["How many hours the warmest temperature lasts. 0 = only a moment around 15:00. For a heatwave with +40 °C from late morning until evening, enter 9."],
+  },
+  sunshine: {
+    title: "Hours of sunshine",
+    text: ["How long the sun is not hidden by clouds. Weather forecasts show this number. 0 = grey all day, 14 = a clear summer day."],
+  },
+  season: {
+    title: "Time of year",
+    text: [
+      "Decides how high the sun climbs and how long the day is. In winter the sun is low and shines deep into the room; in summer it is high.",
+      "The sun's path is the one of Central Europe.",
+    ],
+  },
+  sun: {
+    title: "Sunshine",
+    text: [
+      "Sun shining through a window is like a heater: a big south window can bring over 1000 W. The sun also warms the walls and the roof from outside.",
+      "In winter this saves heating, in summer it makes rooms hot.",
+    ],
+  },
+  people: {
+    title: "Body heat",
+    text: [
+      "Every person warms the room: an adult gives about 80 W, a child about 60 W. A family of four gives as much as a small heater.",
+      "It matters most in small and well-insulated rooms.",
+    ],
+  },
+  heatSource: {
+    title: "Heat sources",
+    text: [
+      "Tick everything your house has. Then choose for each radiator or floor heating what it runs on (in the list of appliances, under Type).",
+      "Gas, oil, pellets, wood and district heating do not use electricity, so they have their own price and their own line in the results.",
+    ],
+  },
+  efficiency: {
+    title: "Efficiency",
+    text: [
+      "How much of the energy in the fuel really warms the house; the rest leaves through the chimney.",
+      "Typical: gas boiler 90–95%, oil 85–90%, pellets 85%, wood stove 70%. If you don't know it, leave the number as it is.",
+    ],
+  },
+  heatPump: {
+    title: "Heat pump",
+    text: [
+      "A heat pump collects heat outdoors, so it gives more heat than the electricity it uses. 3 means: 1 kWh of electricity becomes 3 kWh of heat.",
+      "The number is often called COP. It is lower on very cold days.",
+    ],
+  },
+  glass: {
+    title: "Glass",
+    text: [
+      "Count the panes: hold a light to the window, every pane shows its own reflection.",
+      "Old double glass is from before about 1995. More panes keep the heat in better and let a little less sunshine through.",
+    ],
+  },
+  shade: {
+    title: "Sun protection",
+    text: [
+      "Curtains or blinds inside stop a part of the sun's heat. Shutters or blinds outside stop most of it, because the heat never gets through the glass.",
+      "The app closes them by itself when it is hot outside or the room gets warmer than wanted, and leaves them open otherwise.",
+    ],
+  },
+  fromLeft: {
+    title: "From left corner",
+    text: ["Stand in the room and look at the wall. Measure from the left corner to the edge of the window."],
+  },
+  topFaces: {
+    title: "Direction of the house",
+    text: [
+      "The direction you look when you stand in the room and look out through this wall.",
+      "A compass app on your phone shows it. It decides when the sun shines into which window.",
+    ],
+  },
+  balance: {
+    title: "Where the heat goes",
+    text: [
+      "All heat that enters and leaves the room at the chosen time. When more comes in than goes out, the room gets warmer.",
+      "The longest bar under “Heat going out” shows where better insulation helps most.",
     ],
   },
   groundTemp: {
@@ -50,7 +132,7 @@ export const GLOSSARY = {
   },
   power: {
     title: "Power",
-    text: ["How much electricity the appliance uses while it is running, in watts (W). It is printed on the label at the back or bottom, or in the manual."],
+    text: ["How much electricity the appliance uses while it is running, in watts (W). It is printed on the label at the back or bottom, or in the manual.", "For a radiator on gas, a heat pump or another heat source it is the heat the radiator can give."],
   },
   level: {
     title: "Level",
@@ -96,4 +178,30 @@ export const INSULATION_NOTES: Record<InsulationLevel, string> = {
   low: "The room quickly loses its heat when heating stops.",
   medium: "The room loses heat at an average pace.",
   high: "The room warms up quickly and stays warm on about 30% of the heating that low insulation needs.",
+};
+
+export const COMPASS_LABELS: Record<Compass, string> = {
+  N: "North",
+  NE: "North-east",
+  E: "East",
+  SE: "South-east",
+  S: "South",
+  SW: "South-west",
+  W: "West",
+  NW: "North-west",
+};
+
+export const SEASON_LABELS: Record<Season, string> = { winter: "Winter", spring: "Spring or autumn", summer: "Summer" };
+
+export const GLASS_LABELS: Record<GlassType, string> = {
+  single: "Single glass",
+  double_old: "Old double glass",
+  double: "Double glass",
+  triple: "Triple glass",
+};
+
+export const SHADE_LABELS: Record<ShadeType, string> = {
+  none: "None",
+  inside: "Curtains or blinds inside",
+  outside: "Shutters or blinds outside",
 };

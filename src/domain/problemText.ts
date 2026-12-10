@@ -3,7 +3,8 @@ import type { Project } from "../engine";
 const FIELD_NAMES: Record<string, string> = {
   name: "the name",
   schedule: "an on-period",
-  areaM2: "the area",
+  lengthM: "the length",
+  widthM: "the width",
   ceilingHeightM: "the ceiling height",
 };
 
