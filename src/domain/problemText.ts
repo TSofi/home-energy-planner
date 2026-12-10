@@ -3,6 +3,9 @@ import type { Project } from "../engine";
 const FIELD_NAMES: Record<string, string> = {
   name: "the name",
   schedule: "an on-period",
+  swimming: "a swimming time",
+  warmFrom: "the warmest time",
+  warmTo: "the warmest time",
   lengthM: "the length",
   widthM: "the width",
   ceilingHeightM: "the ceiling height",
@@ -22,7 +25,7 @@ export function problemText(project: Project, error: string): string {
   };
   const floor = project.house.floors[index("floors")];
   const room = floor?.rooms[index("rooms")];
-  const appliance = room?.appliances[index("appliances")];
+  const appliance = room?.appliances[index("appliances")] ?? project.house.garden[index("garden")];
   const place = [floor && (floor.name || "floor without a name"), room && (room.name || "room without a name"), appliance && (appliance.name || "appliance without a name")]
     .filter(Boolean)
     .join(" › ");

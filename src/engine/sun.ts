@@ -1,6 +1,6 @@
-import { wallLengthM, windowAreaM2 } from "./room";
+import { boxAreaM2, roomSurfaces } from "./geometry";
 import { MINUTES_PER_DAY } from "./time";
-import { COMPASS, type Climate, type Compass, type GlassType, type Room, type Season, type ShadeType } from "./types";
+import { COMPASS, type Climate, type Compass, type GlassType, type Room, type Season, type ShadeType, type SolarPanels } from "./types";
 
 /**
  * Where the sun stands and how much heat it brings. Standard formulas for a
@@ -76,16 +76,32 @@ export const compassDegrees = (c: Compass): number => COMPASS.indexOf(c) * 45;
 /** Direction a wall of a room faces, in degrees. */
 export const wallAzimuth = (topFaces: Compass, wall: number): number => (compassDegrees(topFaces) + wall * 90) % 360;
 
-/** Name of the direction a wall faces. */
+/** Name of the direction a wall faces. `wall` counts quarter turns from the top wall. */
 export const wallCompass = (topFaces: Compass, wall: number): Compass => COMPASS[(COMPASS.indexOf(topFaces) + wall * 2) % 8];
 
 const GROUND_REFLECTION = 0.2;
 
-/** Sunlight on 1 m² of a wall that faces `azimuth`, W/m². */
-export function onWall(sun: SunMinute, azimuth: number): number {
+/** Sunlight on 1 m² that faces `azimuth` and is tilted by `tiltDeg` (0 flat, 90 upright), W/m². */
+export function onSurface(sun: SunMinute, azimuth: number, tiltDeg = 90): number {
   if (sun.horizontal <= 0) return 0;
-  const facing = Math.cos(sun.elevation * RAD) * Math.cos((sun.azimuth - azimuth) * RAD);
-  return sun.beam * Math.max(0, facing) + 0.5 * sun.diffuse + 0.5 * GROUND_REFLECTION * sun.horizontal;
+  const [sinTilt, cosTilt] = [Math.sin(tiltDeg * RAD), Math.cos(tiltDeg * RAD)];
+  const facing =
+    Math.sin(sun.elevation * RAD) * cosTilt + Math.cos(sun.elevation * RAD) * sinTilt * Math.cos((sun.azimuth - azimuth) * RAD);
+  return (
+    sun.beam * Math.max(0, facing) + (sun.diffuse * (1 + cosTilt)) / 2 + (GROUND_REFLECTION * sun.horizontal * (1 - cosTilt)) / 2
+  );
+}
+
+/** Sunlight on 1 m² of a wall. */
+export const onWall = (sun: SunMinute, azimuth: number): number => onSurface(sun, azimuth);
+
+/** Cables, inverter, dust and warm panels take about a fifth. */
+const SOLAR_PANEL_YIELD = 0.8;
+
+/** Electric power of solar panels for every minute, in watts. */
+export function solarPower(panels: SolarPanels, day: SunMinute[]): number[] {
+  const azimuth = compassDegrees(panels.faces);
+  return day.map((sun) => panels.peakKW * onSurface(sun, azimuth, panels.tiltDeg) * SOLAR_PANEL_YIELD);
 }
 
 /** Heat through 1 m² of window per degree of difference (U-value, with frame), W/(m²·K). */
@@ -108,33 +124,38 @@ export interface RoomSun {
   shellW: number[];
 }
 
-/** `wallLossWK[i]` and `roofLossWK`: heat the solid walls and the roof pass on, in W/K. */
-export function sunOnRoom(room: Room, topFaces: Compass, day: SunMinute[], wallLossWK: number[], roofLossWK: number): RoomSun {
+/**
+ * `solidLossWK[i]`: heat the solid part of each surface of the room passes on, in
+ * W/K; `flatRoofLossWK`: the same for a flat roof above the room.
+ */
+export function sunOnRoom(room: Room, topFaces: Compass, day: SunMinute[], solidLossWK: number[], flatRoofLossWK: number): RoomSun {
+  const top = compassDegrees(topFaces);
   const result: RoomSun = {
     openW: new Array<number>(day.length).fill(0),
     closedW: new Array<number>(day.length).fill(0),
-    shellW: day.map((sun) => sun.horizontal * ABSORBED * OUTER_FILM * roofLossWK),
+    shellW: day.map((sun) => sun.horizontal * ABSORBED * OUTER_FILM * flatRoofLossWK),
   };
-  room.walls.forEach((wall, i) => {
-    if (!wall.outside) return;
-    const azimuth = wallAzimuth(topFaces, i);
-    const wallM2 = wallLengthM(room, i) * room.ceilingHeightM;
-    const windowsM2 = wall.windows.reduce((sum, w) => sum + windowAreaM2(w), 0);
-    const scale = windowsM2 > wallM2 ? wallM2 / windowsM2 : 1;
-    let open = 0;
-    let closed = 0;
+  for (const s of roomSurfaces(room)) {
+    const wall = room.walls[s.index];
+    if (!wall.outside) continue;
+    const windowsM2 = wall.windows.reduce((sum, w) => sum + boxAreaM2(w), 0);
+    const scale = windowsM2 > s.areaM2 ? s.areaM2 / windowsM2 : 1;
     for (const w of wall.windows) {
-      const share = windowAreaM2(w) * scale * GLASS_PART * GLASS_SUN_SHARE[w.glass];
-      open += share;
-      closed += share * SHADE_SUN_SHARE[w.shade];
+      const open = boxAreaM2(w) * scale * GLASS_PART * GLASS_SUN_SHARE[w.glass];
+      const closed = open * SHADE_SUN_SHARE[w.shade];
+      const azimuth = top + s.facing((w.fromLeftCm + w.widthCm / 2) / 100);
+      day.forEach((sun, minute) => {
+        const light = onSurface(sun, azimuth, s.tiltDeg);
+        result.openW[minute] += light * open;
+        result.closedW[minute] += light * closed;
+      });
     }
-    day.forEach((sun, minute) => {
-      const light = onWall(sun, azimuth);
-      result.openW[minute] += light * open;
-      result.closedW[minute] += light * closed;
-      result.shellW[minute] += light * ABSORBED * OUTER_FILM * wallLossWK[i];
-    });
-  });
+    if (solidLossWK[s.index] <= 0) continue;
+    for (const part of s.parts) {
+      const share = (solidLossWK[s.index] * ABSORBED * OUTER_FILM * part.areaM2) / s.areaM2;
+      day.forEach((sun, minute) => (result.shellW[minute] += onSurface(sun, top + part.facing, s.tiltDeg) * share));
+    }
+  }
   return result;
 }
 

@@ -1,4 +1,4 @@
-import type { Compass, GlassType, InsulationLevel, Season, ShadeType } from "../engine";
+import type { Compass, DoorKind, GlassType, InsulationLevel, Season, ShadeType } from "../engine";
 
 /** Plain-language explanations behind the "i" buttons. */
 export const GLOSSARY = {
@@ -6,6 +6,7 @@ export const GLOSSARY = {
     title: "Insulation",
     text: [
       "How well the walls, roof and floor keep the heat inside. You don't need to know the materials; pick what fits best:",
+      "None: a canvas tent. It is as cold as outside within an hour.",
       "Low: the room gets cold soon after the heating stops. Typical for an old house that was never renovated, or a simple garage.",
       "Medium: an ordinary house, or an older one that was partly renovated.",
       "High: a new or well-renovated house. The room warms up faster and stays warm on about 30% of the heating a low-insulation room needs.",
@@ -30,12 +31,15 @@ export const GLOSSARY = {
     title: "Outdoor temperature",
     text: [
       "The lowest and highest temperature outside on the day you want to look at. The weather forecast shows both.",
-      "The app takes 05:00 as the coldest moment and 15:00 as the warmest.",
+      "The app takes 05:00 as the coldest moment.",
     ],
   },
-  warmHours: {
-    title: "Stays that warm for",
-    text: ["How many hours the warmest temperature lasts. 0 = only a moment around 15:00. For a heatwave with +40 °C from late morning until evening, enter 9."],
+  warmTimes: {
+    title: "From – until",
+    text: [
+      "Between these two times the outdoor temperature stays at its highest value. Before and after it rises and falls slowly, as you see in the small picture.",
+      "Example: a heatwave with 40 °C from 10:30 until 19:30. On a normal day it is the warmest from about 14:00 until 16:00.",
+    ],
   },
   sunshine: {
     title: "Hours of sunshine",
@@ -63,10 +67,86 @@ export const GLOSSARY = {
     ],
   },
   heatSource: {
-    title: "Heat sources",
+    title: "Where energy comes from, and what uses it",
     text: [
-      "Tick everything your house has. Then choose for each radiator or floor heating what it runs on (in the list of appliances, under Type).",
-      "Gas, oil, pellets, wood and district heating do not use electricity, so they have their own price and their own line in the results.",
+      "These are two different things. District heating, gas, wood or solar panels are where the energy comes from.",
+      "A radiator, floor heating or a stove is the object in the room that gives the heat. A radiator can get its heat from district heating, from a gas boiler or from electricity.",
+      "No electricity, for example in a tent? Untick it; the app then counts only what works without it.",
+    ],
+  },
+  solarPower: {
+    title: "Power of the panels",
+    text: ["What all panels together give in full sunshine. It is on the offer or the bill, often written as kWp. One panel has about 0.4 kW; a family house often has 5 to 10 kW."],
+  },
+  solarSlope: {
+    title: "Slope",
+    text: ["How steep the panels stand: 0° lies flat, 90° stands upright like a wall. A normal roof has 30 to 45°."],
+  },
+  battery: {
+    title: "Battery",
+    text: ["Stores solar power for the evening and night. 0 = no battery. Home batteries usually have 5 to 15 kWh."],
+  },
+  heatingTimes: {
+    title: "When it may be on",
+    text: [
+      "The hours in which this object is allowed to work. All day (00:00–24:00) is normal for a radiator with a thermostat: it then decides by itself when to heat.",
+      "Enter shorter times if you switch it off at night, or if you light the stove only in the evening.",
+    ],
+  },
+  timesPerDay: {
+    title: "Times a day",
+    text: ["You only need to know how often and how long you use it. The app spreads these uses between 07:00 and 22:00."],
+  },
+  heatShare: {
+    title: "Does it warm the room?",
+    text: [
+      "Almost all electricity turns into heat in the end. If the object stays in the room, choose “Yes”.",
+      "Choose “No” when the energy leaves the room, for example when it charges a car or pumps water.",
+    ],
+  },
+  heatingList: {
+    title: "Heating and cooling",
+    text: ["Objects whose job is to make the room warm or cool. You can have as many as you like, for example floor heating and three radiators."],
+  },
+  otherList: {
+    title: "Other objects",
+    text: [
+      "They are here because they use electricity. They also warm the room a little, because electricity turns into heat.",
+      "An LED lamp gives very little: 30 W is less than half of the heat of one person. A stove or an oven gives a lot while you cook.",
+    ],
+  },
+  poolCover: {
+    title: "Swimming times and cover",
+    text: ["Water loses most of its heat because it evaporates. A cover stops that, so a covered pool needs only a small part of the heating. The app takes the cover off at the swimming times."],
+  },
+  garden: {
+    title: "Garden",
+    text: ["Things outside the house. A pool in a room belongs to that room: open it and add the pool there."],
+  },
+  addFloor: {
+    title: "Floors",
+    text: [
+      "A new floor goes on top of the house and appears here, right above these buttons. A basement goes below the house.",
+      "“One big room” makes a floor that is a single room as large as the floor below, for example a game room. Under the roof it gets sloped sides.",
+    ],
+  },
+  roomShape: {
+    title: "Shape of the room",
+    text: ["Rectangle, L-shape (a rectangle with one corner missing) or oval. An oval with the same length and width is a circle."],
+  },
+  slopedRoof: {
+    title: "Sloped roof",
+    text: ["For a room directly under the roof. The two long walls are low, the middle is high. Roof windows can be added to the two roof sides."],
+  },
+  doorKind: {
+    title: "Doors",
+    text: ["Doors to the outside lose heat, a simple metal garage door most of all. Doors between rooms hardly matter for the heat and are shown for the picture."],
+  },
+  colors: {
+    title: "Colours",
+    text: [
+      "Red: a heater that gives heat at this moment; the stronger the red, the more it works. It is not a warning.",
+      "Blue: an air conditioner that cools. Yellow: another object that is switched on. Grey: off.",
     ],
   },
   efficiency: {
@@ -171,10 +251,11 @@ export const GLOSSARY = {
 
 export type Term = keyof typeof GLOSSARY;
 
-export const INSULATION_LABELS: Record<InsulationLevel, string> = { low: "Low", medium: "Medium", high: "High" };
+export const INSULATION_LABELS: Record<InsulationLevel, string> = { none: "None (tent)", low: "Low", medium: "Medium", high: "High" };
 
 /** Shown under the field for the chosen level. */
 export const INSULATION_NOTES: Record<InsulationLevel, string> = {
+  none: "Only canvas or thin boards: as cold as outside soon after heating stops.",
   low: "The room quickly loses its heat when heating stops.",
   medium: "The room loses heat at an average pace.",
   high: "The room warms up quickly and stays warm on about 30% of the heating that low insulation needs.",
@@ -204,4 +285,12 @@ export const SHADE_LABELS: Record<ShadeType, string> = {
   none: "None",
   inside: "Curtains or blinds inside",
   outside: "Shutters or blinds outside",
+};
+
+export const DOOR_LABELS: Record<DoorKind, string> = {
+  inside: "To another room",
+  front: "Front door",
+  front_old: "Old or thin front door",
+  garage: "Garage door, simple metal",
+  garage_insulated: "Garage door, insulated",
 };

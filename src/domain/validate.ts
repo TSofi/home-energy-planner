@@ -1,17 +1,23 @@
 import {
   APPLIANCE_TYPES,
   COMPASS,
+  DOOR_KINDS,
   FUEL_UNITS,
   GLASS_TYPES,
   HEAT_SOURCE_KINDS,
   INSULATION_LEVELS,
-  MAX_WARM_HOURS,
   SCHEMA_VERSION,
   SEASONS,
   SHADE_TYPES,
   timeRangeProblem,
+  isValidTime,
+  sourcesFor,
+  surfaceCount,
+  type ApplianceSource,
+  type ApplianceType,
   type HeatSourceKind,
   type Project,
+  type Room,
 } from "../engine";
 
 export type ValidationResult = { ok: true; project: Project } | { ok: false; errors: string[] };
@@ -19,11 +25,17 @@ export type ValidationResult = { ok: true; project: Project } | { ok: false; err
 /** Accepted temperatures in °C; also used as limits of the input fields. */
 export const OUTDOOR_RANGE = { min: -60, max: 60 };
 export const ROOM_RANGE = { min: 0, max: 40 };
-export const WARM_HOURS_RANGE = { min: 0, max: MAX_WARM_HOURS };
 export const SUNSHINE_RANGE = { min: 0, max: 24 };
 /** Walls in metres. */
 export const WALL_RANGE = { min: 0.5, max: 50 };
 export const HEIGHT_RANGE = { min: 1, max: 15 };
+export const LOW_WALL_RANGE = { min: 0, max: 5 };
+export const POOL_RANGE = { min: 1, max: 50 };
+export const POOL_DEPTH_RANGE = { min: 0.3, max: 5 };
+export const WATER_RANGE = { min: 5, max: 42 };
+export const SOLAR_RANGE = { min: 0.1, max: 200 };
+export const BATTERY_RANGE = { min: 0, max: 500 };
+export const TIMES_RANGE = { min: 0, max: 100 };
 export const PEOPLE_RANGE = { min: 0, max: 50 };
 export const EFFICIENCY_RANGE = { min: 0.1, max: 8 };
 
@@ -65,9 +77,9 @@ export function validateProject(data: unknown): ValidationResult {
   const bool = (obj: Obj, key: string, path: string) => {
     if (typeof obj[key] !== "boolean") fail(`${path}.${key}`, "must be true or false");
   };
-  const schedule = (obj: Obj, path: string) =>
-    list(obj, "schedule", path).forEach((range, s) => {
-      const sp = `${path}.schedule[${s}]`;
+  const schedule = (obj: Obj, path: string, key = "schedule") =>
+    list(obj, key, path).forEach((range, s) => {
+      const sp = `${path}.${key}[${s}]`;
       if (!isObject(range) || typeof range.start !== "string" || typeof range.end !== "string") {
         return fail(sp, 'must look like { "start": "HH:MM", "end": "HH:MM" }');
       }
@@ -86,7 +98,9 @@ export function validateProject(data: unknown): ValidationResult {
   if (!isObject(climate)) fail("climate", "is missing");
   else {
     for (const key of ["coldestC", "warmestC", "groundC"]) number(climate, key, "climate", OUTDOOR_RANGE);
-    number(climate, "warmHours", "climate", WARM_HOURS_RANGE);
+    for (const key of ["warmFrom", "warmTo"]) {
+      if (typeof climate[key] !== "string" || !isValidTime(climate[key] as string)) fail(`climate.${key}`, "must be a time HH:MM");
+    }
     number(climate, "sunshineHours", "climate", SUNSHINE_RANGE);
     oneOf(climate, "season", "climate", SEASONS);
   }
@@ -116,6 +130,19 @@ export function validateProject(data: unknown): ValidationResult {
     };
 
     oneOf(house, "topFaces", "house", COMPASS);
+    const electricity = house.electricity;
+    if (!isObject(electricity)) fail("house.electricity", "is missing");
+    else {
+      bool(electricity, "grid", "house.electricity");
+      const solar = electricity.solar;
+      if (isObject(solar)) {
+        number(solar, "peakKW", "house.electricity.solar", SOLAR_RANGE);
+        oneOf(solar, "faces", "house.electricity.solar", COMPASS);
+        number(solar, "tiltDeg", "house.electricity.solar", { min: 0, max: 90 });
+        number(solar, "batteryKWh", "house.electricity.solar", BATTERY_RANGE);
+      } else if (solar !== null) fail("house.electricity.solar", "must be an object or null");
+    }
+
     const sources = new Set<unknown>();
     list(house, "heatSources", "house").forEach((source, s) => {
       const sp = `house.heatSources[${s}]`;
@@ -128,6 +155,44 @@ export function validateProject(data: unknown): ValidationResult {
       const units = FUEL_UNITS[source.kind as HeatSourceKind] ?? [];
       oneOf(source, "unit", sp, units.length > 0 ? units.map((u) => u.unit) : [""]);
     });
+
+    const appliance = (a: unknown, ap: string) => {
+      if (!isObject(a)) return fail(ap, "must be an object");
+      uniqueId(a, ap);
+      text(a, "name", ap);
+      oneOf(a, "type", ap, APPLIANCE_TYPES);
+      number(a, "powerW", ap, { min: 0 });
+      number(a, "standbyW", ap, { min: 0 });
+      schedule(a, ap);
+      if (a.thermostat !== undefined) bool(a, "thermostat", ap);
+      if (a.acMode !== undefined) oneOf(a, "acMode", ap, ["cool", "heat"]);
+      if (a.heatShare !== undefined) number(a, "heatShare", ap, { min: 0, max: 1 });
+      if (a.source !== undefined) {
+        if (!sourcesFor(a.type as ApplianceType).includes(a.source as ApplianceSource)) fail(`${ap}.source`, "does not fit this appliance");
+        else if (a.source !== "solar" && !sources.has(a.source)) fail(`${ap}.source`, "is not a heat source of this house");
+      }
+      if (a.use !== undefined) {
+        if (!isObject(a.use)) fail(`${ap}.use`, "must be an object");
+        else {
+          number(a.use, "times", `${ap}.use`, { ...TIMES_RANGE, integer: true });
+          number(a.use, "minutes", `${ap}.use`, { min: 0, max: 1440 });
+        }
+      }
+      if (a.place !== undefined) {
+        if (!isObject(a.place)) fail(`${ap}.place`, "must be an object");
+        else for (const key of ["x", "y", "turnDeg"]) number(a.place, key, `${ap}.place`);
+      }
+      if (a.type !== "pool") return;
+      if (!isObject(a.pool)) return fail(`${ap}.pool`, "is missing");
+      number(a.pool, "lengthM", `${ap}.pool`, POOL_RANGE);
+      number(a.pool, "widthM", `${ap}.pool`, POOL_RANGE);
+      number(a.pool, "depthM", `${ap}.pool`, POOL_DEPTH_RANGE);
+      number(a.pool, "waterC", `${ap}.pool`, WATER_RANGE);
+      number(a.pool, "pumpW", `${ap}.pool`, { min: 0 });
+      bool(a.pool, "cover", `${ap}.pool`);
+      schedule(a.pool, `${ap}.pool`, "swimming");
+    };
+    list(house, "garden", "house").forEach((a, i) => appliance(a, `house.garden[${i}]`));
 
     list(house, "floors", "house").forEach((floor, f) => {
       const fp = `house.floors[${f}]`;
@@ -146,8 +211,24 @@ export function validateProject(data: unknown): ValidationResult {
         number(room, "widthM", rp, { above: 0 });
         number(room, "ceilingHeightM", rp, { above: 0 });
         oneOf(room, "insulation", rp, INSULATION_LEVELS);
+        if (room.roof !== null) {
+          if (!isObject(room.roof)) fail(`${rp}.roof`, "must be an object or null");
+          else number(room.roof, "lowWallM", `${rp}.roof`, { min: 0 });
+        }
+        const shape = room.shape;
+        if (!isObject(shape)) fail(`${rp}.shape`, "is missing");
+        else {
+          oneOf(shape, "kind", `${rp}.shape`, ["rect", "L", "oval"]);
+          if (shape.kind === "L") {
+            number(shape, "corner", `${rp}.shape`, { min: 0, max: 3, integer: true });
+            number(shape, "cutLengthM", `${rp}.shape`, { above: 0 });
+            number(shape, "cutWidthM", `${rp}.shape`, { above: 0 });
+          }
+        }
         const walls = list(room, "walls", rp);
-        if (Array.isArray(room.walls) && walls.length !== 4) fail(`${rp}.walls`, "must have four walls");
+        if (Array.isArray(room.walls) && isObject(shape) && walls.length !== surfaceCount(room as unknown as Room)) {
+          fail(`${rp}.walls`, `must have ${surfaceCount(room as unknown as Room)} entries for this shape`);
+        }
         walls.forEach((wall, w) => {
           const wp = `${rp}.walls[${w}]`;
           if (!isObject(wall)) return fail(wp, "must be an object");
@@ -163,6 +244,15 @@ export function validateProject(data: unknown): ValidationResult {
             oneOf(window, "glass", np, GLASS_TYPES);
             oneOf(window, "shade", np, SHADE_TYPES);
           });
+          list(wall, "doors", wp).forEach((door, n) => {
+            const np = `${wp}.doors[${n}]`;
+            if (!isObject(door)) return fail(np, "must be an object");
+            uniqueId(door, np);
+            oneOf(door, "kind", np, DOOR_KINDS);
+            number(door, "widthCm", np, { above: 0 });
+            number(door, "heightCm", np, { above: 0 });
+            number(door, "fromLeftCm", np, { min: 0 });
+          });
         });
         if (!isObject(room.people)) fail(`${rp}.people`, "is missing");
         else {
@@ -172,22 +262,7 @@ export function validateProject(data: unknown): ValidationResult {
         }
         number(room, "targetTempC", rp, ROOM_RANGE);
 
-        list(room, "appliances", rp).forEach((appliance, i) => {
-          const ap = `${rp}.appliances[${i}]`;
-          if (!isObject(appliance)) return fail(ap, "must be an object");
-          uniqueId(appliance, ap);
-          text(appliance, "name", ap);
-          if (!APPLIANCE_TYPES.includes(appliance.type as never)) fail(`${ap}.type`, `must be one of ${APPLIANCE_TYPES.join(", ")}`);
-          number(appliance, "powerW", ap, { min: 0 });
-          number(appliance, "standbyW", ap, { min: 0 });
-          if (appliance.thermostat !== undefined && typeof appliance.thermostat !== "boolean") fail(`${ap}.thermostat`, "must be true or false");
-          if (appliance.acMode !== undefined && appliance.acMode !== "cool" && appliance.acMode !== "heat") {
-            fail(`${ap}.acMode`, "must be cool or heat");
-          }
-
-          if (appliance.source !== undefined && !sources.has(appliance.source)) fail(`${ap}.source`, "is not a heat source of this house");
-          schedule(appliance, ap);
-        });
+        list(room, "appliances", rp).forEach((a, i) => appliance(a, `${rp}.appliances[${i}]`));
       });
     });
   }

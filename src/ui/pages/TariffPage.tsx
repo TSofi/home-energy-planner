@@ -22,7 +22,7 @@ export function TariffPage({ project, dispatch }: Props) {
           step={0.01}
           onChange={(pricePerKWh) => dispatch({ type: "setPrice", pricePerKWh })}
         />
-        <p className="muted small">Prices of gas, wood and other fuels are in the House tab, under “What heats your house?”.</p>
+        <p className="muted small">Prices of gas, wood and other fuels are in the House tab, under “Where does your energy come from?”.</p>
         <p className="muted small">Look for the price per kWh on your electricity bill, including taxes and network fees.</p>
       </section>
     </div>

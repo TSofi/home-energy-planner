@@ -10,7 +10,7 @@ import {
   outdoorCurve,
   simulateCooling,
   simulateDay,
-  simulateHeatDay,
+  simulateHouseDay,
   toFastNetwork,
   type Appliance,
   type House,
@@ -53,8 +53,19 @@ describe("cooling after the heating stops, against the exact exponential curve",
     const temps = simulateCooling(house, { outsideC: OUTSIDE, groundC: OUTSIDE, hours: 96 }).get(r.id)!;
     for (let minute = 0; minute <= 96 * 60; minute += 10) {
       const exact = OUTSIDE + (START - OUTSIDE) * Math.exp(-minute / 60 / tau);
-      expect(Math.abs(temps[minute] - exact)).toBeLessThan(0.02);
+      expect(Math.abs(temps[minute] - exact)).toBeLessThan(insulation === "none" ? 0.06 : 0.02);
     }
+  });
+
+  it("a tent cools down within an hour or two, a house takes a day", () => {
+    const hoursToHalf = (insulation: InsulationLevel) => {
+      const r = makeRoom({ insulation, targetTempC: 20 });
+      const t = simulateCooling(houseOf([r]), { outsideC: 0, groundC: 0, hours: 96 }).get(r.id)!;
+      return t.findIndex((x) => x < 10) / 60;
+    };
+    expect(hoursToHalf("none")).toBeLessThan(1);
+    expect(hoursToHalf("low")).toBeGreaterThan(4);
+    expect(hoursToHalf("high")).toBeGreaterThan(15);
   });
 
   it("loses heat quickly at first, then slower and slower, by the same factor every hour", () => {
@@ -153,7 +164,7 @@ describe("insulation levels", () => {
     for (const areaM2 of [8, 14, 24, 40]) {
       for (const outsideWalls of [1, 2, 3]) {
         const need = (insulation: InsulationLevel) => {
-          const glass = { low: "double_old", medium: "double", high: "triple" } as const;
+          const glass = { none: "single", low: "double_old", medium: "double", high: "triple" } as const;
           const r = makeRoom({ areaM2, outsideWalls, insulation, glass: glass[insulation] });
           return heatDemandW(houseOf([r]), -5, 10).get(r.id)!;
         };
@@ -277,12 +288,12 @@ describe("heating appliances", () => {
   it("floor heating holds the room, limits the floor temperature and keeps warming after it is off", () => {
     const floor = (schedule: Appliance["schedule"]) => heater(1600, { type: "floor_heating", schedule });
     const steady = makeRoom({ insulation: "high" }, [floor(ALL_DAY)]);
-    const day = simulateHeatDay(houseOf([steady]), constant(0), 8);
+    const day = simulateHouseDay(houseOf([steady]), constant(0), 8);
     expect(Math.min(...day.tempC.get(steady.id)!)).toBeGreaterThan(20.8);
     expect(Math.max(...day.tempC.get(steady.id)!)).toBeLessThan(21.2);
 
     const morning = makeRoom({ insulation: "low" }, [floor([{ start: "04:00", end: "08:00" }])]);
-    const d = simulateHeatDay(houseOf([morning]), constant(0), 8);
+    const d = simulateHouseDay(houseOf([morning]), constant(0), 8);
     const floorT = d.floorTempC.get(morning.id)!;
     const roomT = d.tempC.get(morning.id)!;
     expect(Math.max(...floorT)).toBeLessThanOrEqual(21 + MAX_FLOOR_ABOVE_ROOM_C + 1e-6);
@@ -317,7 +328,7 @@ describe("heating appliances", () => {
     ];
     const house = houseOf(rooms);
     const outside = outdoorCurve(climate({ coldestC: -8, warmestC: 2 }));
-    const day = simulateHeatDay(house, outside, 9);
+    const day = simulateHouseDay(house, outside, 9);
     const net = buildThermalNetwork(house);
     let lost = 0;
     let given = 0;
@@ -327,7 +338,7 @@ describe("heating appliances", () => {
         const t = (n.part === "room" ? day.tempC : day.floorTempC).get(n.roomId)![before];
         lost += n.toOutside * (t - outside[m]) + n.toGround * (t - 9);
       });
-      for (const r of rooms) for (const a of r.appliances) given += day.duty.get(a.id)![m] * a.powerW;
+      for (const r of rooms) for (const a of r.appliances) given += day.share.get(a.id)![m] * a.powerW;
     }
     expect(given).toBeGreaterThan(0);
     expect(Math.abs(given - lost) / lost).toBeLessThan(0.002);
@@ -335,7 +346,7 @@ describe("heating appliances", () => {
 
   it("starts and ends the day at the same temperature", () => {
     const r = makeRoom({ insulation: "high", outsideWalls: 1 }, [heater(800, { schedule: [{ start: "06:00", end: "12:00" }] })]);
-    const t = simulateHeatDay(houseOf([r]), constant(0), 8).tempC.get(r.id)!;
+    const t = simulateHouseDay(houseOf([r]), constant(0), 8).tempC.get(r.id)!;
     const net = buildThermalNetwork(houseOf([r]));
     const next = t[1439] + (heatFlowInto(net, [t[1439]], 0, 0, 8) * 60) / net.nodes[0].capacity;
     expect(Math.abs(next - t[0])).toBeLessThan(0.01);

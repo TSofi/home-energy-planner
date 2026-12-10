@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { exampleProject } from "../../src/domain/exampleHouse";
-import { newProject } from "../../src/domain/factories";
+import { addedFloor, newAppliance, newProject } from "../../src/domain/factories";
 import { validateProject } from "../../src/domain/validate";
 import { simulateDay, type Project } from "../../src/engine";
-import { projectReducer } from "../../src/ui/state/projectReducer";
+import { newApplianceFor, projectReducer } from "../../src/ui/state/projectReducer";
 
 describe("projectReducer", () => {
   it("adds and deletes floors, rooms and appliances", () => {
     let p = newProject();
-    p = projectReducer(p, { type: "addFloor" });
+    p = projectReducer(p, { type: "addFloor", floor: addedFloor(p.house, "rooms") });
     expect(p.house.floors.map((f) => f.level)).toEqual([0, 1]);
 
     const floorId = p.house.floors[1].id;
     p = projectReducer(p, { type: "addRoom", floorId });
     const roomId = p.house.floors[1].rooms[0].id;
-    p = projectReducer(p, { type: "addAppliance", roomId, applianceType: "boiler" });
+    p = projectReducer(p, { type: "addAppliance", roomId, appliance: newAppliance("boiler") });
     const appliance = p.house.floors[1].rooms[0].appliances[0];
     expect(appliance).toMatchObject({ type: "boiler", powerW: 2000 });
 
@@ -96,11 +96,11 @@ describe("projectReducer", () => {
     it("new radiators use the central heating of the house, and electricity without one", () => {
       let p = withRoom();
       const roomId = p.house.floors[0].rooms[0].id;
-      p = projectReducer(p, { type: "addAppliance", roomId, applianceType: "heater" });
+      p = projectReducer(p, { type: "addAppliance", roomId, appliance: newApplianceFor(p.house, "heater") });
       expect(appliances(p)[0].source).toBeUndefined();
       p = projectReducer(p, { type: "addHeatSource", kind: "gas" });
-      p = projectReducer(p, { type: "addAppliance", roomId, applianceType: "heater" });
-      p = projectReducer(p, { type: "addAppliance", roomId, applianceType: "garage_heater" });
+      p = projectReducer(p, { type: "addAppliance", roomId, appliance: newApplianceFor(p.house, "heater") });
+      p = projectReducer(p, { type: "addAppliance", roomId, appliance: newApplianceFor(p.house, "garage_heater") });
       expect(appliances(p).map((a) => a.source)).toEqual([undefined, "gas", undefined]);
       p = projectReducer(p, { type: "useHeatSourceEverywhere", kind: "gas" });
       expect(appliances(p).map((a) => a.source)).toEqual(["gas", "gas", undefined]);
@@ -109,7 +109,7 @@ describe("projectReducer", () => {
 
     it("a wood stove brings its wood along", () => {
       let p = withRoom();
-      p = projectReducer(p, { type: "addAppliance", roomId: p.house.floors[0].rooms[0].id, applianceType: "wood_stove" });
+      p = projectReducer(p, { type: "addAppliance", roomId: p.house.floors[0].rooms[0].id, appliance: newApplianceFor(p.house, "wood_stove") });
       expect(p.house.heatSources.map((s) => s.kind)).toEqual(["wood"]);
       expect(appliances(p)[0].source).toBe("wood");
       p = projectReducer(p, { type: "updateAppliance", applianceId: appliances(p)[0].id, patch: { type: "tv" } });
@@ -127,12 +127,12 @@ describe("projectReducer", () => {
     it("adds strong enough radiators only where heating is missing", () => {
       let p = withRoom();
       p = projectReducer(p, { type: "addHeatSource", kind: "district" });
-      const once = projectReducer(p, { type: "addMissingRadiators", kind: "district" });
+      const once = projectReducer(p, { type: "addMissingRadiators", source: "district" });
       expect(appliances(once)).toHaveLength(1);
       expect(appliances(once)[0]).toMatchObject({ type: "heater", source: "district", thermostat: true });
       const heat = simulateDay(once).rooms[0].heat;
       expect(heat.availableHeatW).toBeGreaterThan(heat.neededHeatW);
-      expect(projectReducer(once, { type: "addMissingRadiators", kind: "district" })).toEqual(once);
+      expect(projectReducer(once, { type: "addMissingRadiators", source: "district" })).toEqual(once);
     });
   });
 });

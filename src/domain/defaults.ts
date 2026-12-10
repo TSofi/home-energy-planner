@@ -1,11 +1,12 @@
-import { FUEL_UNITS, type Climate, type HeatSource, type HeatSourceKind, type ModelOptions, type People, type RoomWindow } from "../engine";
+import { FUEL_UNITS, type Climate, type Door, type DoorKind, type HeatSource, type HeatSourceKind, type ModelOptions, type People, type Pool, type RoomWindow, type SolarPanels } from "../engine";
 import { newId } from "./ids";
 
 /** Starting values where the user has not entered anything yet. */
 export const DEFAULT_CLIMATE: Climate = {
   coldestC: 0,
   warmestC: 8,
-  warmHours: 0,
+  warmFrom: "14:00",
+  warmTo: "16:00",
   sunshineHours: 3,
   season: "winter",
   groundC: 10,
@@ -19,9 +20,35 @@ export function newWindow(patch: Partial<RoomWindow> = {}): RoomWindow {
   return { id: newId(), widthCm: 140, heightCm: 130, fromLeftCm: 100, sillCm: 90, glass: "double", shade: "none", ...patch };
 }
 
+const DOOR_SIZES: Record<DoorKind, [widthCm: number, heightCm: number]> = {
+  inside: [80, 200],
+  front: [100, 210],
+  front_old: [100, 210],
+  garage: [250, 210],
+  garage_insulated: [250, 210],
+};
+
+export function newDoor(kind: DoorKind = "inside", patch: Partial<Door> = {}): Door {
+  const [widthCm, heightCm] = DOOR_SIZES[kind];
+  return { id: newId(), kind, widthCm, heightCm, fromLeftCm: 30, ...patch };
+}
+
+export const newSolarPanels = (): SolarPanels => ({ peakKW: 5, faces: "S", tiltDeg: 35, batteryKWh: 0 });
+
+export const newPool = (): Pool => ({
+  lengthM: 6,
+  widthM: 3,
+  depthM: 1.4,
+  waterC: 27,
+  cover: true,
+  swimming: [{ start: "16:00", end: "18:00" }],
+  pumpW: 300,
+});
+
 /** Rough European prices and typical efficiencies; the user changes them. */
 const SOURCE_DEFAULTS: Record<HeatSourceKind, { pricePerUnit: number; efficiency: number }> = {
   gas: { pricePerUnit: 1.1, efficiency: 0.92 },
+  bottled_gas: { pricePerUnit: 2.5, efficiency: 1 },
   oil: { pricePerUnit: 1.1, efficiency: 0.88 },
   pellets: { pricePerUnit: 0.35, efficiency: 0.85 },
   wood: { pricePerUnit: 90, efficiency: 0.7 },

@@ -5,6 +5,8 @@ import { formatWatts } from "../format";
 interface Props {
   /** 1440 values in watts, one per minute. */
   totalW: number[];
+  /** Solar power for the same minutes; drawn as a second line. */
+  solarW?: number[];
 }
 
 const WIDTH = 900;
@@ -23,10 +25,10 @@ function niceScale(max: number): { top: number; step: number } {
 }
 
 /** Total house power over the day as a stepped area, with a crosshair tooltip. */
-export function LoadCurveChart({ totalW }: Props) {
+export function LoadCurveChart({ totalW, solarW }: Props) {
   const [hoverMinute, setHoverMinute] = useState<number | null>(null);
   const peak = Math.max(0, ...totalW);
-  const { top, step } = niceScale(peak);
+  const { top, step } = niceScale(Math.max(peak, ...(solarW ?? [])));
 
   const x = (minute: number) => PAD.left + (minute / MINUTES_PER_DAY) * PLOT_W;
   const y = (watts: number) => PAD.top + PLOT_H - (watts / top) * PLOT_H;
@@ -58,6 +60,12 @@ export function LoadCurveChart({ totalW }: Props) {
   return (
     <figure className="chart">
       <figcaption className="chart-title">Electric power over the day</figcaption>
+      {solarW && (
+        <div className="legend">
+          <span className="legend-item series-use">Used in the house</span>
+          <span className="legend-item series-solar">Made by the solar panels</span>
+        </div>
+      )}
       <div className="chart-frame">
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`Load curve, peak ${formatWatts(peak)}`}>
           {yTicks.map((v) => (
@@ -76,6 +84,12 @@ export function LoadCurveChart({ totalW }: Props) {
 
           <path className="area" d={area} />
           <path className="line" d={line} />
+          {solarW && (
+            <path
+              className="solar-line"
+              d={solarW.map((v, m) => (m % 5 === 0 || m === MINUTES_PER_DAY - 1 ? `${m === 0 ? "M" : "L"}${x(m).toFixed(1)},${y(v).toFixed(1)}` : "")).join("")}
+            />
+          )}
           <line className="baseline" x1={PAD.left} x2={WIDTH - PAD.right} y1={y(0)} y2={y(0)} />
 
           {hoverMinute !== null && (
@@ -106,6 +120,7 @@ export function LoadCurveChart({ totalW }: Props) {
           >
             <div className="tooltip-time">{formatTime(hoverMinute)}</div>
             <div className="tooltip-value">{formatWatts(totalW[hoverMinute])}</div>
+            {solarW && <div>solar {formatWatts(solarW[hoverMinute])}</div>}
           </div>
         )}
       </div>

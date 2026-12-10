@@ -3,7 +3,7 @@
  * this is exactly what is stored and what an exported file contains.
  */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export interface Project {
   schemaVersion: typeof SCHEMA_VERSION;
@@ -23,10 +23,11 @@ export interface ModelOptions {
 export interface Climate {
   /** Coldest outdoor temperature of the day (reached around 05:00). */
   coldestC: number;
-  /** Warmest outdoor temperature of the day (reached around 15:00). */
+  /** Warmest outdoor temperature of the day. */
   warmestC: number;
-  /** How many hours it stays at the warmest temperature, around 15:00. 0 = only a moment. */
-  warmHours: number;
+  /** "HH:MM": it is at its warmest between these times. The same time twice = only a moment. */
+  warmFrom: string;
+  warmTo: string;
   /** Hours of sunshine, as in a weather forecast. 0 = overcast all day. */
   sunshineHours: number;
   /** Decides how high the sun stands and how long the day is. */
@@ -42,8 +43,27 @@ export type Season = (typeof SEASONS)[number];
 export const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
 export type Compass = (typeof COMPASS)[number];
 
-export const HEAT_SOURCE_KINDS = ["gas", "oil", "pellets", "wood", "district", "heat_pump"] as const;
+export const HEAT_SOURCE_KINDS = ["gas", "bottled_gas", "oil", "pellets", "wood", "district", "heat_pump"] as const;
 export type HeatSourceKind = (typeof HEAT_SOURCE_KINDS)[number];
+
+/** What an appliance can run on: a heat source of the house, or only the solar panels. */
+export type ApplianceSource = HeatSourceKind | "solar";
+
+/** Where the house gets electricity from. Both can be missing, for example in a tent. */
+export interface ElectricitySupply {
+  grid: boolean;
+  solar: SolarPanels | null;
+}
+
+export interface SolarPanels {
+  /** Power of all panels in full sun ("kWp" on the offer). */
+  peakKW: number;
+  faces: Compass;
+  /** 0 = flat, 90 = upright. */
+  tiltDeg: number;
+  /** Usable size of the battery; 0 = none. */
+  batteryKWh: number;
+}
 
 /** A heat source of the house besides plain electric heating. At most one of each kind. */
 export interface HeatSource {
@@ -61,8 +81,11 @@ export interface House {
   name: string;
   /** Where the top wall of every room plan faces; the other walls follow clockwise. */
   topFaces: Compass;
+  electricity: ElectricitySupply;
   heatSources: HeatSource[];
   floors: Floor[];
+  /** Things outside the house, such as a swimming pool. */
+  garden: Appliance[];
 }
 
 export interface Floor {
@@ -76,13 +99,16 @@ export interface Floor {
 export interface Room {
   id: string;
   name: string;
-  /** Inside length of the top and bottom wall. */
+  shape: RoomShape;
+  /** Inside size from left to right and from top to bottom, over the widest parts. */
   lengthM: number;
-  /** Inside length of the left and right wall. */
   widthM: number;
+  /** Up to the ceiling, or to the highest point under a sloped roof. */
   ceilingHeightM: number;
+  /** Sloped roof right above the room, or null for a flat ceiling. Rectangular rooms only. */
+  roof: SlopedRoof | null;
   insulation: InsulationLevel;
-  /** Always four: top, right, bottom, left on the room plan. */
+  /** Clockwise from the top of the plan; four walls, six in an L-shaped room. A sloped roof adds its two sides. */
   walls: Wall[];
   people: People;
   /** The temperature the user wants in this room; thermostats aim for it. */
@@ -90,10 +116,35 @@ export interface Room {
   appliances: Appliance[];
 }
 
+export type RoomShape =
+  | { kind: "rect" }
+  /** A rectangle without one corner: 0 top left, 1 top right, 2 bottom right, 3 bottom left. */
+  | { kind: "L"; corner: 0 | 1 | 2 | 3; cutLengthM: number; cutWidthM: number }
+  | { kind: "oval" };
+
+export interface SlopedRoof {
+  /** Height of the two long walls, where the roof begins. */
+  lowWallM: number;
+}
+
 export interface Wall {
   /** Outdoors on the other side; false = another room. Only outside walls can have windows. */
   outside: boolean;
   windows: RoomWindow[];
+  doors: Door[];
+}
+
+/** "inside" leads to another room; the others are in outside walls. */
+export const DOOR_KINDS = ["inside", "front", "front_old", "garage", "garage_insulated"] as const;
+export type DoorKind = (typeof DOOR_KINDS)[number];
+
+export interface Door {
+  id: string;
+  kind: DoorKind;
+  widthCm: number;
+  heightCm: number;
+  /** From the left corner of the wall, seen from inside. */
+  fromLeftCm: number;
 }
 
 export const GLASS_TYPES = ["single", "double_old", "double", "triple"] as const;
@@ -122,7 +173,7 @@ export interface People {
   schedule: TimeRange[];
 }
 
-export const INSULATION_LEVELS = ["low", "medium", "high"] as const;
+export const INSULATION_LEVELS = ["none", "low", "medium", "high"] as const;
 export type InsulationLevel = (typeof INSULATION_LEVELS)[number];
 
 export const APPLIANCE_TYPES = [
@@ -138,6 +189,24 @@ export const APPLIANCE_TYPES = [
   "heater",
   "garage_heater",
   "wood_stove",
+  "gas_heater",
+  "microwave",
+  "oven",
+  "air_fryer",
+  "mixer",
+  "coffee",
+  "toaster",
+  "dishwasher",
+  "dryer",
+  "hair_dryer",
+  "computer",
+  "console",
+  "pool",
+  "island",
+  "table",
+  "sofa",
+  "bed",
+  "cupboard",
   "other",
 ] as const;
 
@@ -154,8 +223,10 @@ export interface Appliance {
   powerW: number;
   /** Power drawn while switched off (standby), in watts. */
   standbyW: number;
-  /** When the appliance is on. Outside these ranges it draws standbyW. */
+  /** When the appliance is on (or, with a thermostat, may be on). Outside these ranges it draws standbyW. */
   schedule: TimeRange[];
+  /** Used so many times a day instead of at fixed times; the schedule is ignored then. */
+  use?: { times: number; minutes: number };
   /**
    * Only for heating and cooling appliances. true: within its schedule it only
    * runs as much as needed to hold the room's targetTempC. false or absent: it
@@ -165,7 +236,33 @@ export interface Appliance {
   /** Only for type "ac". Absent means "cool". */
   acMode?: AcMode;
   /** Only for appliances in SOURCE_TYPES: what it runs on. Absent means electricity. */
-  source?: HeatSourceKind;
+  source?: ApplianceSource;
+  /** Only for type "other": share of its power that warms the room, 0-1. */
+  heatShare?: number;
+  /** Where it stands in the room view. Absent = the app finds a place. */
+  place?: Place;
+  /** Only for type "pool". powerW is the power of its heater. */
+  pool?: Pool;
+}
+
+/** Centre of an object on the floor plan in metres, turned clockwise. */
+export interface Place {
+  x: number;
+  y: number;
+  turnDeg: number;
+}
+
+export interface Pool {
+  lengthM: number;
+  widthM: number;
+  depthM: number;
+  /** Wanted water temperature. */
+  waterC: number;
+  /** A cover lies on the water except at swimming times. */
+  cover: boolean;
+  swimming: TimeRange[];
+  /** Power of the filter pump, which runs during the schedule of the pool. */
+  pumpW: number;
 }
 
 export type AcMode = "cool" | "heat";
@@ -204,7 +301,9 @@ export interface ApplianceResult {
    */
   onMinutes: number;
   /** What it runs on when that is not plain electricity. */
-  source?: HeatSourceKind;
+  source?: ApplianceSource;
+  /** It cannot work: the house has no electricity, or not the fuel it burns. */
+  noPower: boolean;
   /** Electricity. */
   kWh: number;
   /** Energy in the fuel it burns (or district heat it takes). */
@@ -215,6 +314,8 @@ export interface ApplianceResult {
   share: number[];
   /** Electric power per minute of the day, 1440 values in watts. */
   profileW: number[];
+  /** Water temperature of a pool per minute. */
+  waterC?: number[];
 }
 
 export interface RoomResult {
@@ -258,6 +359,8 @@ export interface RoomGains {
   peopleW: number[];
   /** Through the windows, and through walls and roof warmed by the sun. */
   sunW: number[];
+  /** From the water of a pool in the room; negative when the water is colder. */
+  poolW: number[];
 }
 
 export interface FuelResult {
@@ -280,7 +383,18 @@ export interface DayResult {
   totalKWh: number;
   /** Fuels and district heat; a heat pump is part of totalKWh. */
   fuels: FuelResult[];
+  /** Bought from the grid. */
   electricityCost: number;
+  gridKWh: number;
+  /** What the solar panels make, per minute in watts; all 0 without panels. */
+  solarW: number[];
+  solarKWh: number;
+  /** Part of solarKWh that the house (or its battery) could not use. */
+  solarUnusedKWh: number;
+  /** Minutes of the day in which there was less electricity than the house needed. */
+  shortMinutes: number;
+  /** Things in the garden; null when there are none. */
+  garden: { kWh: number; fuelKWh: number; cost: number } | null;
   /** Part of totalKWh used for heating and cooling rooms. */
   heatingKWh: number;
   peakW: number;

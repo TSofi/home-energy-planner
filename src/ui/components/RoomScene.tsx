@@ -1,40 +1,56 @@
-import { useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
   MIN_WINDOW_CM,
-  WALL_INDEXES,
   compassDegrees,
-  fitRoomWindows,
+  doorBox,
+  fitBox,
+  fitRoom,
   fitWindow,
-  wallCompass,
-  wallLengthM,
-  windowsOverlap,
+  footprint,
+  freeHeightCm,
+  isCooling,
+  boxesOverlap,
+  roomSurfaces,
+  wallLengthCm,
+  type Box,
   type Compass,
+  type Door,
+  type Point2,
+  type Point3,
   type Room,
   type RoomWindow,
   type SunPosition,
+  type Surface,
 } from "../../engine";
+import { groupOf } from "../../domain/catalog";
 import { HEIGHT_RANGE, WALL_RANGE } from "../../domain/validate";
-import { COMPASS_LABELS } from "../glossary";
+import { corners, movedTo, placeObjects, standingPlaces, type PlacedObject } from "../placement";
 import {
   SCENE,
+  UPRIGHT,
+  depth,
   dragAlong,
-  dragOnWall,
+  dragOnFloor,
+  dragOnSurface,
   frameFor,
-  isBackWall,
-  onWallPoint,
-  placeAppliances,
+  isBack,
+  outlineOn,
   project,
   projectVector,
   sunDirection,
   sunPatch,
   temperatureColor,
   type Frame,
-  type Point2,
-  type Point3,
   type View,
 } from "../room3d";
+import { surfaceName } from "../surfaceNames";
 
-export type Selection = { kind: "room" } | { kind: "wall"; wall: number } | { kind: "window"; wall: number; id: string };
+export type Selection =
+  | { kind: "room" }
+  | { kind: "wall"; wall: number }
+  | { kind: "window"; wall: number; id: string }
+  | { kind: "door"; wall: number; id: string }
+  | { kind: "object"; id: string };
 
 type SizeKey = "lengthM" | "widthM" | "ceilingHeightM";
 type Corner = { right: boolean; top: boolean };
@@ -43,7 +59,9 @@ type DragStart =
   /** Turning the room; `select` is what a click without movement selects. */
   | { kind: "turn"; select?: Selection }
   | { kind: "size"; key: SizeKey; axis: Point3; factor: number }
-  | { kind: "window"; wall: number; id: string; corner?: Corner };
+  | { kind: "window"; surface: Surface; id: string; corner?: Corner }
+  | { kind: "door"; surface: Surface; id: string }
+  | { kind: "object"; object: PlacedObject };
 type Drag = DragStart & { x: number; y: number; room: Room; view: View; moved: boolean };
 
 /** Smaller movements (in picture pixels) are a click. */
@@ -59,6 +77,7 @@ interface Props {
   /** Called once before a drag changes the room, so it can be undone as one step. */
   onDragStart: () => void;
   onChange: (patch: Partial<Room>) => void;
+  showNames: boolean;
   /** What is going on in the room at the chosen time. */
   roomC: number;
   sun: SunPosition;
@@ -73,25 +92,24 @@ interface Props {
 const snap = (metres: number) => Math.round(metres * 20) / 20;
 const clamp = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
 const points = (list: Point2[]) => list.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+const percent = (share: number) => `${Math.round(share * 100)}%`;
 
 export function RoomScene(props: Props) {
-  const { room, topFaces, yaw, selection, roomC, sun, beam } = props;
+  const { room, topFaces, yaw, selection, roomC, sun, beam, running } = props;
   const svg = useRef<SVGSVGElement>(null);
+  const floorClip = useId();
   const [drag, setDrag] = useState<Drag | null>(null);
   // While a wall is dragged the picture keeps its scale, so the wall stays under the mouse.
-  const frame: Frame = drag && drag.kind !== "turn" ? drag.view : frameFor(room);
+  const frame: Frame = drag?.kind === "size" ? drag.view : frameFor(room);
   const view: View = { ...frame, yaw };
   const at = (p: Point3) => project(view, room, p);
-  const wallPoint = (wall: number, u: number, z: number) => at(onWallPoint(room, wall, u, z));
-  const rect = (wall: number, u: number, z: number, w: number, h: number) =>
-    [wallPoint(wall, u, z), wallPoint(wall, u + w, z), wallPoint(wall, u + w, z + h), wallPoint(wall, u, z + h)];
+  const onWall = (s: Surface, u: number, v: number, w: number, h: number) => outlineOn(s, u, v, w, h).map(at);
 
   const { lengthM: l, widthM: w, ceilingHeightM: h } = room;
-  const walls = WALL_INDEXES.map((i) => ({ i, back: isBackWall(view, i), ...room.walls[i] }));
-  const placed = useMemo(() => placeAppliances(room), [room]);
+  const surfaces = roomSurfaces(room);
+  const outline = footprint(room);
+  const placed = useMemo(() => placeObjects(room), [room]);
   const direction = sunDirection(sun, compassDegrees(topFaces));
-  const floorHeating = room.appliances.filter((a) => a.type === "floor_heating");
-  const floorShare = Math.max(0, ...floorHeating.map((a) => props.running.get(a.id) ?? 0));
 
   const toScene = (e: PointerEvent): Point2 => {
     const box = svg.current!.getBoundingClientRect();
@@ -102,7 +120,8 @@ export function RoomScene(props: Props) {
     e.stopPropagation();
     svg.current!.setPointerCapture(e.pointerId);
     const [x, y] = toScene(e);
-    if (what.kind === "window") props.onSelect({ kind: "window", wall: what.wall, id: what.id });
+    if (what.kind === "window" || what.kind === "door") props.onSelect({ kind: what.kind, wall: what.surface.index, id: what.id });
+    if (what.kind === "object") props.onSelect({ kind: "object", id: what.object.appliance.id });
     setDrag({ ...what, x, y, room, view, moved: false });
   };
 
@@ -115,57 +134,262 @@ export function RoomScene(props: Props) {
       if (drag.kind !== "turn") props.onDragStart();
       setDrag({ ...drag, moved: true });
     }
-    if (drag.kind === "turn") {
-      props.onYaw(((((drag.view.yaw - dx * 0.4) % 360) + 540) % 360) - 180);
-    } else if (drag.kind === "size") {
-      const range = drag.key === "ceilingHeightM" ? HEIGHT_RANGE : WALL_RANGE;
-      const size = clamp(snap(drag.room[drag.key] + drag.factor * dragAlong(drag.view, drag.axis, dx, dy)), range.min, range.max);
-      // Always from the room as it was at the start: windows get their size back when the wall grows again.
-      const next = fitRoomWindows({ ...drag.room, [drag.key]: size });
-      props.onChange({ [drag.key]: size, walls: next.walls });
-    } else {
-      const moved = dragOnWall(drag.view, drag.wall, dx, dy);
-      const old = drag.room.walls[drag.wall].windows.find((o) => o.id === drag.id);
-      if (!moved || !old) return;
-      const next = dragWindow(drag.room, drag.wall, old, Math.round(moved.u * 20) * 5, Math.round(moved.z * 20) * 5, drag.corner);
-      if (drag.room.walls[drag.wall].windows.some((o) => o.id !== old.id && windowsOverlap(o, next))) return;
-      props.onChange({
-        walls: drag.room.walls.map((wall, i) => (i === drag.wall ? { ...wall, windows: wall.windows.map((o) => (o.id === old.id ? next : o)) } : wall)),
-      });
+    // Changes are always made to the room as it was at the start of the drag, so
+    // windows get their size back when a wall is pushed in and pulled out again.
+    const before = drag.room;
+    switch (drag.kind) {
+      case "turn":
+        return props.onYaw(((((drag.view.yaw - dx * 0.4) % 360) + 540) % 360) - 180);
+      case "size": {
+        const range = drag.key === "ceilingHeightM" ? HEIGHT_RANGE : WALL_RANGE;
+        const size = clamp(snap(before[drag.key] + drag.factor * dragAlong(drag.view, drag.axis, dx, dy)), range.min, range.max);
+        return props.onChange({ [drag.key]: size, walls: fitRoom({ ...before, [drag.key]: size }).walls });
+      }
+      case "object": {
+        const [mx, my] = dragOnFloor(drag.view, dx, dy);
+        const place = movedTo(before, drag.object, drag.object.x + mx, drag.object.y + my);
+        const { id } = drag.object.appliance;
+        return place && props.onChange({ appliances: before.appliances.map((a) => (a.id === id ? { ...a, place } : a)) });
+      }
+      case "window":
+      case "door": {
+        const wall = before.walls[drag.surface.index];
+        const old = drag.kind === "window" ? wall.windows.find((o) => o.id === drag.id) : wall.doors.find((o) => o.id === drag.id);
+        if (!old) return;
+        const moved = dragOnSurface(drag.view, drag.surface, (old.fromLeftCm + old.widthCm / 2) / 100, dx, dy);
+        if (!moved) return;
+        const [du, dv] = [Math.round(moved.u * 20) * 5, Math.round(moved.v * 20) * 5];
+        const next =
+          drag.kind === "window"
+            ? dragWindow(drag.surface, old as RoomWindow, du, dv, drag.corner)
+            : { ...old, fromLeftCm: clamp(old.fromLeftCm + du, 0, Math.max(0, wallLengthCm(drag.surface) - old.widthCm)) };
+        const box: Box = "sillCm" in next ? next : doorBox(next as Door);
+        if (otherBoxes(wall, old.id).some((o) => boxesOverlap(o, box))) return;
+        const swap = <T extends { id: string }>(list: T[]) => list.map((o) => (o.id === old.id ? (next as unknown as T) : o));
+        const changed = { ...wall, windows: swap(wall.windows), doors: swap(wall.doors) };
+        return props.onChange({ walls: before.walls.map((x2, i) => (i === drag.surface.index ? changed : x2)) });
+      }
     }
   };
-
   const onUp = () => {
     if (drag?.kind === "turn" && !drag.moved && drag.select) props.onSelect(drag.select);
     setDrag(null);
   };
 
-  const drawWindow = (wall: number, win: RoomWindow, back: boolean) => {
-    const [u, z, ww, wh] = [win.fromLeftCm / 100, win.sillCm / 100, win.widthCm / 100, win.heightCm / 100];
-    const selected = selection.kind === "window" && selection.id === win.id;
-    const shape = rect(wall, u, z, ww, wh);
+  // ---- Walls and roof -----------------------------------------------------
+
+  const drawOpenings = (s: Surface) => {
+    const wall = room.walls[s.index];
+    const side = (box: Box) => (isBack(view, s, (box.fromLeftCm + box.widthCm / 2) / 100) ? "back" : "front");
     return (
-      <g key={win.id} className={`scene-window ${back ? "back" : "front"} ${selected ? "selected" : ""}`}>
-        <polygon className="glass" points={points(shape)} onPointerDown={start({ kind: "window", wall, id: win.id })}>
-          <title>{`Window ${win.widthCm} × ${win.heightCm} cm. Drag to move it.`}</title>
-        </polygon>
-        <polyline className="frame" points={points([wallPoint(wall, u + ww / 2, z), wallPoint(wall, u + ww / 2, z + wh)])} />
+      <>
+        {wall.doors.map((door) => {
+          const box = doorBox(door);
+          const [u, dw, dh] = [box.fromLeftCm / 100, box.widthCm / 100, box.heightCm / 100];
+          const selected = selection.kind === "door" && selection.id === door.id;
+          const [hx, hy] = at(s.point(u + dw * 0.85, dh * 0.48));
+          return (
+            <g key={door.id} className={`scene-door ${side(box)} ${door.kind} ${selected ? "selected" : ""}`}>
+              <polygon points={points(onWall(s, u, 0, dw, dh))} onPointerDown={start({ kind: "door", surface: s, id: door.id })}>
+                <title>{`Door ${door.widthCm} × ${door.heightCm} cm. Drag to move it.`}</title>
+              </polygon>
+              {door.kind.startsWith("garage")
+                ? [0.25, 0.5, 0.75].map((f) => <polyline key={f} points={points([at(s.point(u, dh * f)), at(s.point(u + dw, dh * f))])} />)
+                : side(box) === "back" && <circle cx={hx} cy={hy} r={3} />}
+            </g>
+          );
+        })}
+        {wall.windows.map((win) => {
+          const [u, v, ww, wh] = [win.fromLeftCm / 100, win.sillCm / 100, win.widthCm / 100, win.heightCm / 100];
+          const selected = selection.kind === "window" && selection.id === win.id;
+          return (
+            <g key={win.id} className={`scene-window ${side(win)} ${selected ? "selected" : ""}`}>
+              <polygon className="glass" points={points(onWall(s, u, v, ww, wh))} onPointerDown={start({ kind: "window", surface: s, id: win.id })}>
+                <title>{`Window ${win.widthCm} × ${win.heightCm} cm. Drag to move it.`}</title>
+              </polygon>
+              <polyline className="frame" points={points([at(s.point(u + ww / 2, v)), at(s.point(u + ww / 2, v + wh))])} />
+            </g>
+          );
+        })}
+      </>
+    );
+  };
+
+  /** Outline of a surface, or of one flat part of a curved wall. */
+  const parts = (s: Surface): { u: number; shape: Point2[] }[] => {
+    if (s.parts.length > 1) {
+      const size = s.lengthM / s.parts.length;
+      return s.parts.map((_, i) => ({
+        u: (i + 0.5) * size,
+        shape: ([[i * size, 0], [(i + 1) * size, 0], [(i + 1) * size, s.heightM], [i * size, s.heightM]] as Point2[]).map(([u, v]) => at(s.point(u, v))),
+      }));
+    }
+    const half = s.lengthM / 2;
+    const top: Point2[] = [[s.lengthM, s.topAt(s.lengthM)], ...(s.topAt(half) > s.topAt(0) ? [[half, s.topAt(half)] as Point2] : []), [0, s.topAt(0)]];
+    return [{ u: half, shape: ([[0, 0], [s.lengthM, 0], ...top] as Point2[]).map(([u, v]) => at(s.point(u, v))) }];
+  };
+
+  const drawSurface = (s: Surface, which: "back" | "front") => {
+    /** Stretches of a curved wall that belong together: [from, to] in metres. */
+    const runs = (middles: number[]): [number, number][] => {
+      const half = s.lengthM / s.parts.length / 2;
+      const result: [number, number][] = [];
+      for (const u of middles) {
+        const last = result[result.length - 1];
+        if (last && Math.abs(last[1] - (u - half)) < 0.001) last[1] = u + half;
+        else result.push([u - half, u + half]);
+      }
+      return result;
+    };
+    const wall = room.walls[s.index];
+    const shown = parts(s).filter((p) => (isBack(view, s, p.u) ? "back" : "front") === which);
+    const middleBack = isBack(view, s) ? "back" : "front";
+    const selected = selection.kind === "wall" && selection.wall === s.index;
+    const name = surfaceName(topFaces, s);
+    const [x, y] = at(s.point(s.lengthM / 2, which === "back" ? s.topAt(s.lengthM / 2) : 0));
+    return (
+      <g key={`${which}${s.index}`} className={`scene-wall ${which} ${s.kind} ${wall.outside ? "outside" : "inside"} ${selected ? "selected" : ""}`}>
+        {shown.map((p) => (
+          <polygon
+            key={p.u}
+            className={s.parts.length > 1 ? "surface curved" : "surface"}
+            points={points(p.shape)}
+            onPointerDown={which === "back" ? start({ kind: "turn", select: { kind: "wall", wall: s.index } }) : undefined}
+          />
+        ))}
+        {s.parts.length > 1 &&
+          runs(shown.map((p) => p.u)).map(([from, to]) =>
+            [0, s.heightM].map((v) => (
+              <polyline
+                key={`${from}${v}`}
+                className="edge"
+                points={points(Array.from({ length: 13 }, (_, i) => at(s.point(from + ((to - from) * i) / 12, v))))}
+              />
+            )),
+          )}
+        {middleBack === which && drawOpenings(s)}
+        {middleBack === which && s.kind === "wall" && !s.inner && (
+          <text
+            className="wall-name"
+            x={x}
+            y={which === "back" ? y - (s.topAt(s.lengthM / 2) > s.topAt(0) ? 28 : 12) : y + 34}
+            textAnchor="middle"
+            onPointerDown={start({ kind: "turn", select: { kind: "wall", wall: s.index } })}
+          >
+            {name}
+          </text>
+        )}
       </g>
     );
   };
 
-  /** Drawn last, so that the handles are never covered. */
+  // ---- Objects ------------------------------------------------------------
+
+  const drawBox = (o: PlacedObject) => {
+    const share = running.get(o.appliance.id) ?? 0;
+    const group = groupOf(o.appliance);
+    const state = share <= 0.005 || group === "furniture" ? "off" : isCooling(o.appliance) ? "cools" : group === "climate" ? "heats" : "on";
+    const base = corners(o);
+    const low = base.map(([x, y]) => at([x, y, o.z]));
+    const high = base.map(([x, y]) => at([x, y, o.z + o.h]));
+    const selected = selection.kind === "object" && selection.id === o.appliance.id;
+    // Things stand on a table, so its name is on its front instead.
+    const isTable = o.appliance.type === "island" || o.appliance.type === "table";
+    const front = base
+      .map((p, i): Point2 => [(p[0] + base[(i + 1) % 4][0]) / 2, (p[1] + base[(i + 1) % 4][1]) / 2])
+      .reduce((a, b) => (depth(view, ...b) > depth(view, ...a) ? b : a));
+    const [lx, ly] = isTable ? at([...front, o.z + o.h * 0.35]) : at([o.x, o.y, o.z + o.h]);
+    const label = o.mount === "ceiling" ? undefined : o.appliance.name;
+    return (
+      <g
+        key={o.appliance.id}
+        className={`scene-object ${group} ${o.appliance.type} ${state} ${selected ? "selected" : ""}`}
+        style={{ ["--share" as string]: percent(0.35 + 0.65 * share) }}
+        onPointerDown={start({ kind: "object", object: o })}
+      >
+        <title>{`${o.appliance.name}${group === "furniture" ? "" : share > 0.005 ? `: working at ${percent(share)}` : ": off now"}. Drag to move it.`}</title>
+        {o.shelf && <polyline className="shelf" points={points([...base, base[0]].map(([x, y]) => at([x, y, o.z - 0.02])))} />}
+        {base.map((p, i) => {
+          const q = base[(i + 1) % 4];
+          // Only the two sides that look towards the viewer can be seen.
+          if (depth(view, q[1] - p[1], p[0] - q[0]) <= 0) return null;
+          return <polygon key={i} className={`side side${i % 2}`} points={points([low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]])} />;
+        })}
+        <polygon className="top" points={points(high)} />
+        {(props.showNames || selected) && label && (
+          <text className="object-name" x={lx} y={ly - 5} textAnchor="middle">
+            {label}
+          </text>
+        )}
+      </g>
+    );
+  };
+
+  const drawPool = (o: PlacedObject) => {
+    const edge = corners(o);
+    const water = corners({ ...o, w: o.w - 0.16, d: o.d - 0.16 });
+    const selected = selection.kind === "object" && selection.id === o.appliance.id;
+    const [x, y] = at([o.x, o.y, 0]);
+    return (
+      <g key={o.appliance.id} className={`scene-pool ${selected ? "selected" : ""}`} onPointerDown={start({ kind: "object", object: o })}>
+        <title>{`${o.appliance.name}. Drag to move it.`}</title>
+        <polygon className="edge" points={points(edge.map(([px, py]) => at([px, py, 0])))} />
+        <polygon className="water" points={points(water.map(([px, py]) => at([px, py, 0])))} />
+        <text className="object-name" x={x} y={y} textAnchor="middle">
+          {o.appliance.name}
+        </text>
+      </g>
+    );
+  };
+
+  const heights = [...Array<number>(Math.min(props.adults, 6)).fill(1.7), ...Array<number>(Math.min(props.children, 6)).fill(1.1)];
+  const places = useMemo(() => standingPlaces(room, placed, heights.length), [room, placed, heights.length]);
+  const people = heights.flatMap((height, k) => (places[k] ? [{ height, x: places[k][0], y: places[k][1], k }] : []));
+  const drawPerson = ({ height, x: px, y: py, k }: (typeof people)[number]) => {
+    const [x, y] = at([px, py, 0]);
+    const tall = height * UPRIGHT * view.scale;
+    return (
+      <g key={`person${k}`} className="scene-person">
+        <circle cx={x} cy={y - tall * 0.87} r={tall * 0.12} />
+        <rect x={x - tall * 0.14} y={y - tall * 0.72} width={tall * 0.28} height={tall * 0.72} rx={tall * 0.13} />
+      </g>
+    );
+  };
+
+  const boxes = placed.filter((o) => o.mount !== "pool");
+  const innerWalls = surfaces.filter((s) => s.inner && isBack(view, s));
+  /** Behind one of the two walls that stick into an L-shaped room, as seen by the viewer. */
+  const hiddenPart = (x: number, y: number) =>
+    innerWalls.some((s) => {
+      const [wx, wy] = s.point(s.lengthM / 2, 0);
+      const [ix, iy] = s.inward(0);
+      return (x - wx) * ix + (y - wy) * iy < 0;
+    });
+  // Far things first. Small things are drawn right after the table they stand on.
+  const things = [
+    ...boxes.map((o) => ({ x: o.x, y: o.y, near: depth(view, o.x, o.y) + (o.z > 0.3 ? 0.01 : 0), draw: () => drawBox(o) })),
+    ...people.map((p) => ({ x: p.x, y: p.y, near: depth(view, p.x, p.y), draw: () => drawPerson(p) })),
+  ];
+  for (const o of boxes.filter((b) => b.mount === "counter" && !b.shelf)) {
+    const table = boxes.find((t) => t !== o && Math.abs(t.z + t.h - o.z) < 0.01 && Math.hypot(t.x - o.x, t.y - o.y) < t.w);
+    const thing = things[boxes.indexOf(o)];
+    if (table) thing.near = Math.max(thing.near, depth(view, table.x, table.y) + 0.02 + thing.near * 0.0001);
+  }
+  things.sort((a, b) => a.near - b.near);
+
+  const floorHeating = room.appliances.filter((a) => a.type === "floor_heating");
+  const floorShare = Math.max(0, ...floorHeating.map((a) => running.get(a.id) ?? 0));
+
+  // ---- Handles ------------------------------------------------------------
+
   const windowHandles = () => {
     if (selection.kind !== "window") return null;
+    const s = surfaces[selection.wall];
     const win = room.walls[selection.wall]?.windows.find((o) => o.id === selection.id);
-    if (!win) return null;
-    const corners: Corner[] = [{ right: false, top: false }, { right: true, top: false }, { right: true, top: true }, { right: false, top: true }];
-    return corners.map((corner) => {
-      const [x, y] = wallPoint(
-        selection.wall,
-        (win.fromLeftCm + (corner.right ? win.widthCm : 0)) / 100,
-        (win.sillCm + (corner.top ? win.heightCm : 0)) / 100,
-      );
+    if (!win || !s) return null;
+    const all: Corner[] = [{ right: false, top: false }, { right: true, top: false }, { right: true, top: true }, { right: false, top: true }];
+    return all.map((corner) => {
+      const [x, y] = at(s.point((win.fromLeftCm + (corner.right ? win.widthCm : 0)) / 100, (win.sillCm + (corner.top ? win.heightCm : 0)) / 100));
       return (
         <rect
           key={`${corner.right}${corner.top}`}
@@ -175,7 +399,7 @@ export function RoomScene(props: Props) {
           width={14}
           height={14}
           rx={3}
-          onPointerDown={start({ kind: "window", wall: selection.wall, id: win.id, corner })}
+          onPointerDown={start({ kind: "window", surface: s, id: win.id, corner })}
         >
           <title>Drag to change the window size</title>
         </rect>
@@ -196,7 +420,6 @@ export function RoomScene(props: Props) {
       </g>
     );
   };
-
   const sizeLabel = (key: string, metres: number, position: Point3) => {
     const [x, y] = at(position);
     return (
@@ -206,61 +429,41 @@ export function RoomScene(props: Props) {
     );
   };
 
-  // Every edge nearest to the viewer shows its own length and has an arrow to pull that wall.
-  const frontX = isBackWall(view, 1) ? 0 : l;
-  const frontY = isBackWall(view, 2) ? 0 : w;
-  const [backX, backY] = [l - frontX, w - frontY];
-  const near = (front: number, size: number) => (front === 0 ? size * 0.8 : size * 0.2);
+  // Every edge nearest to the viewer shows the size of the room in its direction and has an arrow to pull that wall.
+  const rightIsFront = depth(view, -1, 0) <= 0;
+  const bottomIsFront = depth(view, 0, -1) <= 0;
+  const frontX = rightIsFront ? l : 0;
+  const frontY = bottomIsFront ? w : 0;
+  const backX = l - frontX;
+  const outer = (side: number) => surfaces.find((s) => s.kind === "wall" && s.side === side && !s.inner)!;
+  const wallX = outer(rightIsFront ? 1 : 3);
+  const wallY = outer(bottomIsFront ? 2 : 0);
+  /** A place on a front wall, a bit away from the corner nearest to the viewer. */
+  const beside = (s: Surface): Point3 => {
+    const [a, b] = [s.point(s.lengthM * 0.2, 0), s.point(s.lengthM * 0.8, 0)];
+    return depth(view, a[0], a[1]) < depth(view, b[0], b[1]) ? a : b;
+  };
+  const ridge = surfaces.some((s) => s.kind === "roof");
+  const oval = room.shape.kind === "oval";
+  const farthest = outline.reduce((a, b) => (depth(view, ...b) < depth(view, ...a) ? b : a));
+  const topSpot: Point3 = ridge ? [backX, w / 2, h] : [...farthest, h];
   // The room stays centred, so a wall moves only half as far as the room grows.
   const handles: ReactNode[] = [
-    sizeLabel("width", w, [frontX, w / 2, 0]),
-    sizeLabel("length", l, [l / 2, frontY, 0]),
-    sizeLabel("height", h, [backX, backY, h / 2]),
-    sizeHandle("lengthM", [frontX, near(frontY, w), 0], [frontX === l ? 1 : -1, 0, 0], 2, "length of the room"),
-    sizeHandle("widthM", [near(frontX, l), frontY, 0], [0, frontY === w ? 1 : -1, 0], 2, "width of the room"),
-    sizeHandle("ceilingHeightM", [backX, backY, h], [0, 0, 1], 1, "height of the room"),
+    sizeLabel("width", oval ? w : wallX.lengthM, oval ? [frontX, w / 2, 0] : wallX.point(wallX.lengthM / 2, 0)),
+    sizeLabel("length", oval ? l : wallY.lengthM, oval ? [l / 2, frontY, 0] : wallY.point(wallY.lengthM / 2, 0)),
+    sizeLabel("height", h, [topSpot[0], topSpot[1], h / 2]),
+    sizeHandle("lengthM", oval ? [frontX, w * 0.35, 0] : beside(wallX), [rightIsFront ? 1 : -1, 0, 0], 2, "length of the room"),
+    sizeHandle("widthM", oval ? [l * 0.35, frontY, 0] : beside(wallY), [0, bottomIsFront ? 1 : -1, 0], 2, "width of the room"),
+    sizeHandle("ceilingHeightM", topSpot, [0, 0, 1], 1, "height of the room"),
   ];
 
-  const drawWall = ({ i, back, outside, windows }: (typeof walls)[number]) => {
-    const length = wallLengthM(room, i);
-    const selected = selection.kind === "wall" && selection.wall === i;
-    const [x, y] = back ? wallPoint(i, length / 2, h) : wallPoint(i, length / 2, 0);
-    return (
-      <g key={i} className={`scene-wall ${back ? "back" : "front"} ${outside ? "outside" : "inside"} ${selected ? "selected" : ""}`}>
-        <polygon points={points(rect(i, 0, 0, length, h))} onPointerDown={start({ kind: "turn", select: { kind: "wall", wall: i } })}>
-          {back && <title>{`${COMPASS_LABELS[wallCompass(topFaces, i)]} wall, ${outside ? "outdoors behind it" : "a room behind it"}`}</title>}
-        </polygon>
-        {back && placed.filter((p) => p.wall === i).map(drawAppliance)}
-        {outside && windows.map((win) => drawWindow(i, win, back))}
-        <text className="wall-name" x={x} y={back ? y - 12 : y + 34} textAnchor="middle" onPointerDown={start({ kind: "turn", select: { kind: "wall", wall: i } })}>
-          {COMPASS_LABELS[wallCompass(topFaces, i)]}
-        </text>
-      </g>
-    );
-  };
-
-  const drawAppliance = (p: (typeof placed)[number]) => {
-    const share = props.running.get(p.appliance.id) ?? 0;
-    const cool = p.appliance.type === "ac" && p.appliance.acMode !== "heat";
-    return (
-      <polygon
-        key={p.appliance.id}
-        className={`scene-appliance ${cool ? "cool" : "heat"}`}
-        style={{ ["--share" as string]: `${Math.round(share * 100)}%` }}
-        points={points(rect(p.wall, p.u, p.z, p.w, p.h))}
-      >
-        <title>{`${p.appliance.name}: ${Math.round(share * 100)}% of full power`}</title>
-      </polygon>
-    );
-  };
-
-  const people = [...Array<number>(Math.min(props.adults, 6)).fill(1.7), ...Array<number>(Math.min(props.children, 6)).fill(1.1)];
   const sunAt = (() => {
     const far = Math.min(420, SCENE.height) / view.scale;
     const [x, y] = at([l / 2 + direction[0] * far, w / 2 + direction[1] * far, h / 2 + direction[2] * far]);
     return [clamp(x, 40, SCENE.width - 40), clamp(y, 40, SCENE.height - 40)];
   })();
   const daylight = clamp((sun.elevation + 6) / 20, 0, 1);
+  const floorShape = points(outline.map(([x, y]) => at([x, y, 0])));
 
   return (
     <svg
@@ -268,13 +471,16 @@ export function RoomScene(props: Props) {
       className={`room-scene ${drag ? "dragging" : ""}`}
       viewBox={`0 0 ${SCENE.width} ${SCENE.height}`}
       role="group"
-      aria-label={`3D view of ${room.name}, ${roomC.toFixed(1)} °C. All sizes can also be changed in the fields next to it.`}
-      style={{ ["--daylight" as string]: `${Math.round(daylight * 100)}%`, ["--room-color" as string]: temperatureColor(roomC) }}
+      aria-label={`3D view of ${room.name}, ${roomC.toFixed(1)} °C. Everything can also be changed in the fields next to it.`}
+      style={{ ["--daylight" as string]: percent(daylight), ["--room-color" as string]: temperatureColor(roomC) }}
       onPointerDown={start({ kind: "turn" })}
       onPointerMove={onMove}
       onPointerUp={onUp}
       onPointerCancel={() => setDrag(null)}
     >
+      <clipPath id={floorClip}>
+        <polygon points={floorShape} />
+      </clipPath>
       <rect className="sky" width={SCENE.width} height={SCENE.height} />
       {sun.elevation > 0 && (
         <g className={beam > 0 ? "sun" : "sun hidden-sun"}>
@@ -283,58 +489,64 @@ export function RoomScene(props: Props) {
         </g>
       )}
 
-      <polygon className="scene-floor" points={points([at([0, 0, 0]), at([l, 0, 0]), at([l, w, 0]), at([0, w, 0])])} onPointerDown={start({ kind: "turn", select: { kind: "room" } })} />
-      {floorHeating.length > 0 && (
-        <g className="floor-pipes" style={{ ["--share" as string]: `${Math.round(floorShare * 100)}%` }}>
-          {Array.from({ length: 9 }, (_, k) => ((k + 0.5) / 9) * w).map((y) => (
-            <polyline key={y} points={points([at([l * 0.06, y, 0]), at([l * 0.94, y, 0])])} />
-          ))}
-        </g>
-      )}
-      {beam > 0 &&
-        walls.flatMap(({ i, outside, windows }) =>
-          outside
-            ? windows.map((win) => {
-                const spot = sunPatch(room, i, win, direction);
-                return spot && <polygon key={win.id} className="sun-patch" points={points(spot.map(([x, y]) => at([x, y, 0])))} />;
-              })
-            : [],
-        )}
-      {walls.filter((x) => x.back).map(drawWall)}
-      {people.map((height, k) => {
-        const [x, y] = at([(l * (k + 1)) / (people.length + 1), w * 0.6, 0]);
-        const tall = height * Math.cos((32 * Math.PI) / 180) * view.scale;
-        return (
-          <g key={k} className="scene-person">
-            <circle cx={x} cy={y - tall * 0.87} r={tall * 0.12} />
-            <rect x={x - tall * 0.14} y={y - tall * 0.72} width={tall * 0.28} height={tall * 0.72} rx={tall * 0.13} />
+      <polygon className="scene-floor" points={floorShape} onPointerDown={start({ kind: "turn", select: { kind: "room" } })} />
+      <g clipPath={`url(#${CSS.escape(floorClip)})`}>
+        {floorHeating.length > 0 && (
+          <g
+            className={`floor-pipes ${selection.kind === "object" && floorHeating.some((a) => a.id === selection.id) ? "selected" : ""}`}
+            style={{ ["--share" as string]: percent(floorShare) }}
+            onPointerDown={start({ kind: "turn", select: { kind: "object", id: floorHeating[0].id } })}
+          >
+            <title>{`${floorHeating.map((a) => a.name).join(", ")}: working at ${percent(floorShare)}`}</title>
+            {Array.from({ length: 9 }, (_, k) => ((k + 0.5) / 9) * w).map((y) => (
+              <polyline key={y} points={points([at([l * 0.04, y, 0]), at([l * 0.96, y, 0])])} />
+            ))}
           </g>
-        );
-      })}
-      {walls.filter((x) => !x.back).map(drawWall)}
+        )}
+        {beam > 0 &&
+          surfaces.flatMap((s) =>
+            room.walls[s.index].outside
+              ? room.walls[s.index].windows.map((win) => {
+                  const spot = sunPatch(room, s, win, direction);
+                  return spot && <polygon key={win.id} className="sun-patch" points={points(spot.map(([x, y]) => at([x, y, 0])))} />;
+                })
+              : [],
+          )}
+      </g>
+      {placed.filter((o) => o.mount === "pool").map(drawPool)}
+      {surfaces.filter((s) => !s.inner && s.kind === "wall").map((s) => drawSurface(s, "back"))}
+      {surfaces.filter((s) => s.kind === "roof").map((s) => isBack(view, s) && drawSurface(s, "back"))}
+      {things.filter((t) => hiddenPart(t.x, t.y)).map((t) => t.draw())}
+      {innerWalls.map((s) => drawSurface(s, "back"))}
+      {things.filter((t) => !hiddenPart(t.x, t.y)).map((t) => t.draw())}
+      {surfaces.map((s) => drawSurface(s, "front"))}
       {handles}
       {windowHandles()}
     </svg>
   );
 }
 
-/** The window after dragging it, or one of its corners, by `du` / `dz` centimetres. */
-export function dragWindow(room: Room, wall: number, old: RoomWindow, du: number, dz: number, corner?: Corner): RoomWindow {
-  const length = Math.floor(wallLengthM(room, wall) * 100);
-  const height = Math.floor(room.ceilingHeightM * 100);
-  if (!corner) return fitWindow({ ...old, fromLeftCm: old.fromLeftCm + du, sillCm: old.sillCm + dz }, length, height);
+/** Everything else on a wall that takes up space. */
+export const otherBoxes = (wall: Room["walls"][number], exceptId: string): Box[] => [
+  ...wall.windows.filter((o) => o.id !== exceptId),
+  ...wall.doors.filter((o) => o.id !== exceptId).map(doorBox),
+];
+
+/** The window after dragging it, or one of its corners, by `du` / `dv` centimetres. */
+export function dragWindow(s: Surface, old: RoomWindow, du: number, dv: number, corner?: Corner): RoomWindow {
+  if (!corner) return { ...old, ...fitBox({ ...old, fromLeftCm: old.fromLeftCm + du, sillCm: old.sillCm + dv }, s) };
   const next = { ...old };
   const right = old.fromLeftCm + old.widthCm;
   const top = old.sillCm + old.heightCm;
-  if (corner.right) next.widthCm = clamp(old.widthCm + du, MIN_WINDOW_CM, length - old.fromLeftCm);
+  if (corner.right) next.widthCm = clamp(old.widthCm + du, MIN_WINDOW_CM, wallLengthCm(s) - old.fromLeftCm);
   else {
     next.fromLeftCm = clamp(old.fromLeftCm + du, 0, right - MIN_WINDOW_CM);
     next.widthCm = right - next.fromLeftCm;
   }
-  if (corner.top) next.heightCm = clamp(old.heightCm + dz, MIN_WINDOW_CM, height - old.sillCm);
+  if (corner.top) next.heightCm = clamp(old.heightCm + dv, MIN_WINDOW_CM, freeHeightCm(s, next.fromLeftCm, next.widthCm) - old.sillCm);
   else {
-    next.sillCm = clamp(old.sillCm + dz, 0, top - MIN_WINDOW_CM);
+    next.sillCm = clamp(old.sillCm + dv, 0, top - MIN_WINDOW_CM);
     next.heightCm = top - next.sillCm;
   }
-  return next;
+  return fitWindow(next, s);
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { simulateDay } from "../../src/engine";
 import { exampleProject } from "../../src/domain/exampleHouse";
+import { newHeatSource } from "../../src/domain/defaults";
 import { newAppliance, newProject, newRoom } from "../../src/domain/factories";
-import { PRESETS } from "../../src/domain/presets";
+import { CATALOG } from "../../src/domain/catalog";
 import { validateProject } from "../../src/domain/validate";
 import { projectFromJson, projectToJson } from "../../src/storage/jsonTransfer";
 import { createLocalStorageRepository, type KeyValueStorage } from "../../src/storage/localStorageRepository";
@@ -27,19 +28,20 @@ describe("example house and presets", () => {
     expect(result.fuels[0].kWh).toBeGreaterThan(5);
   });
 
-  it("every preset makes a valid appliance", () => {
+  it("every object in the catalogue is valid", () => {
     const project = newProject();
     const room = newRoom();
-    room.appliances = PRESETS.map((p) => newAppliance(p.type));
+    project.house.heatSources = [newHeatSource("wood"), newHeatSource("bottled_gas")];
+    room.appliances = [...CATALOG.map((p) => newAppliance(p.type)), newAppliance("other")];
     project.house.floors[0].rooms.push(room);
     const result = validateProject(project);
     expect(result.ok ? [] : result.errors).toEqual([]);
   });
 
   it("an added appliance gets its own copy of the preset schedule", () => {
-    const first = newAppliance("kettle");
+    const first = newAppliance("tv");
     first.schedule[0].start = "09:00";
-    expect(newAppliance("kettle").schedule[0].start).toBe("07:00");
+    expect(newAppliance("tv").schedule[0].start).toBe("19:00");
   });
 });
 

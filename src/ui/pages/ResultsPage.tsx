@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
-import { formatTime, simulateDay, type Project } from "../../engine";
-import { SOURCE_LABELS, TYPE_LABELS } from "../../domain/presets";
+import { formatTime, hasElectricity, isFurniture, simulateDay, type Project } from "../../engine";
+import { SOURCE_LABELS, TYPE_LABELS } from "../../domain/catalog";
 import type { ProjectAction } from "../state/projectReducer";
 import { HeatResults } from "../components/HeatResults";
 import { InfoTip } from "../components/InfoTip";
@@ -9,10 +9,13 @@ import { formatHours, formatKWh, formatMoney, formatPercent, formatWatts } from 
 
 export function ResultsPage({ project, dispatch }: { project: Project; dispatch: (action: ProjectAction) => void }) {
   const result = useMemo(() => simulateDay(project), [project]);
-  const roomNames = new Map(result.rooms.map((r) => [r.id, `${r.name} (${r.floorName})`]));
+  const electricity = hasElectricity(project.house);
+  const { grid, solar } = project.house.electricity;
+  const roomNames = new Map([["garden", "Garden"], ...result.rooms.map((r): [string, string] => [r.id, `${r.name} (${r.floorName})`])]);
   const energy = (x: { kWh: number; fuelKWh: number }) => x.kWh + x.fuelKWh;
-  const appliances = [...result.appliances].sort((a, b) => energy(b) - energy(a));
-  const rooms = [...result.rooms].sort((a, b) => energy(b) - energy(a));
+  const appliances = result.appliances.filter((a) => !isFurniture(a.type)).sort((a, b) => energy(b) - energy(a));
+  const garden = result.garden ? [{ id: "garden", name: "Garden", floorName: "", ...result.garden }] : [];
+  const rooms = [...result.rooms, ...garden].sort((a, b) => energy(b) - energy(a));
   const fuelKWh = result.fuels.reduce((sum, f) => sum + f.kWh, 0);
   const allKWh = result.totalKWh + fuelKWh;
 
@@ -28,12 +31,19 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
   return (
     <div className="page">
       <section className="stats">
-        <Stat
+        {electricity && <Stat
           label="Electricity per day"
           info={<InfoTip term="kWh" />}
           value={formatKWh(result.totalKWh)}
           note={result.heatingKWh > 0 ? `${formatKWh(result.heatingKWh)} of it for heating and cooling` : undefined}
-        />
+        />}
+        {solar && (
+          <Stat
+            label="From your solar panels"
+            value={formatKWh(result.solarKWh)}
+            note={`${formatKWh(result.solarUnusedKWh)} of it not used${grid ? `; ${formatKWh(result.gridKWh)} bought` : ""}`}
+          />
+        )}
         {result.fuels.map((f) => (
           <Stat
             key={f.kind}
@@ -45,14 +55,14 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
         <Stat
           label="Cost per day"
           value={formatMoney(result.dailyCost)}
-          note={fuelKWh > 0 ? `${formatMoney(result.electricityCost)} of it for electricity` : undefined}
+          note={fuelKWh > 0 && grid ? `${formatMoney(result.electricityCost)} of it for electricity` : undefined}
         />
         <Stat
           label={`Cost per month (${result.daysPerMonth} days)`}
           value={formatMoney(result.monthlyCost)}
           note="if every day is like this one"
         />
-        <Stat
+        {electricity && <Stat
           label="Peak electric power"
           info={<InfoTip term="peakPower" />}
           value={formatWatts(result.peakW)}
@@ -63,11 +73,18 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
                 }`
               : undefined
           }
-        />
+        />}
       </section>
 
-      <section className="card">
-        <LoadCurveChart totalW={result.totalW} />
+      {!grid && solar && result.shortMinutes > 0 && (
+        <p className="banner error">
+          For {formatHours(result.shortMinutes)} of the day there is not enough electricity: the solar panels and the battery give less than the house wants.
+          More panels or a larger battery help.
+        </p>
+      )}
+
+      {electricity && <section className="card">
+        <LoadCurveChart totalW={result.totalW} solarW={solar ? result.solarW : undefined} />
         <p className="muted small">
           Price {formatMoney(project.tariff.pricePerKWh)} per kWh. Every day is assumed to be the same: schedules and weather.
         </p>
@@ -94,19 +111,19 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
             </tbody>
           </table>
         </details>
-      </section>
+      </section>}
 
       {result.rooms.length > 0 && <HeatResults project={project} result={result} dispatch={dispatch} />}
 
       <section className="card">
-        <h2>Per appliance</h2>
+        <h2>Per object</h2>
         {appliances.length === 0 ? (
-          <p className="empty">No appliances yet. Add some in the House tab.</p>
+          <p className="empty">No objects yet. Add some in the House tab.</p>
         ) : (
           <table className="data-table">
             <thead>
               <tr>
-                <th>Appliance</th>
+                <th>Object</th>
                 <th>Room</th>
                 <th className="num">
                   On per day <InfoTip term="onPerDay" />
@@ -123,7 +140,8 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
                   <td>
                     {a.name}{" "}
                     {TYPE_LABELS[a.type] !== a.name && <span className="muted small">{TYPE_LABELS[a.type]}</span>}{" "}
-                    {a.source && <span className="muted small">on {SOURCE_LABELS[a.source].toLowerCase()}</span>}
+                    {a.source && <span className="muted small">· {SOURCE_LABELS[a.source].toLowerCase()}</span>}
+                    {a.noPower && <span className="warning small">does not work here</span>}
                   </td>
                   <td>{roomNames.get(a.roomId)}</td>
                   <td className="num">{formatHours(a.onMinutes)}</td>

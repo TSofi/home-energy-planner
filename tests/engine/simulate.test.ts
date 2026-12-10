@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applianceProfile, simulateDay, type Project } from "../../src/engine";
-import { appliance, project, room, climate } from "./helpers";
+import { simulateDay, type Project } from "../../src/engine";
+import { appliance, project, room, climate, houseOf } from "./helpers";
 
 describe("energy = power x time", () => {
   it("1000 W for one hour is 1 kWh", () => {
@@ -21,7 +21,7 @@ describe("energy = power x time", () => {
   });
 
   it("produces a 1440-minute profile with the right values", () => {
-    const profile = applianceProfile(appliance(1500, [{ start: "12:00", end: "12:10" }], 3));
+    const profile = simulateDay(project([room([appliance(1500, [{ start: "12:00", end: "12:10" }], 3)])])).appliances[0].profileW;
     expect(profile).toHaveLength(1440);
     expect(profile[719]).toBe(3);
     expect(profile[720]).toBe(1500);
@@ -59,8 +59,8 @@ describe("standby power", () => {
 describe("empty house", () => {
   it("a house without floors uses nothing and costs nothing", () => {
     const empty: Project = {
-      schemaVersion: 3,
-      house: { id: "h", name: "Empty", topFaces: "N", heatSources: [], floors: [] },
+      schemaVersion: 4,
+      house: houseOf(),
       tariff: { pricePerKWh: 0.3, currency: "EUR" },
       climate: climate(),
       options: { sun: true, people: true },

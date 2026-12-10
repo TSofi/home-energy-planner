@@ -1,3 +1,5 @@
+import { scheduleMask, type TimeRange } from "../engine";
+
 type Obj = Record<string, unknown>;
 const isObject = (value: unknown): value is Obj => typeof value === "object" && value !== null && !Array.isArray(value);
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -77,10 +79,69 @@ function roomV2ToV3(room: Obj, floor: Obj): Obj {
   return { ...rest, lengthM, widthM, walls, people: { adults: 0, children: 0, schedule: [{ start: "17:00", end: "22:00" }] } };
 }
 
+/** "HH:MM" for a number of minutes, kept within a day. */
+const clock = (minutes: number) => {
+  const m = Math.max(0, Math.min(1439, Math.round(minutes)));
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
+
+/**
+ * Version 4 added doors, room shapes, roofs, solar panels, houses without
+ * electricity, the garden and "times per day". Old houses get the plain variant
+ * of each, which gives the same results. Every room gets a door to its neighbour
+ * where there is one; doors between rooms do not change the calculation.
+ */
+function v3ToV4(project: Obj): Obj {
+  let climate = project.climate;
+  if (isObject(climate)) {
+    const { warmHours, ...rest } = climate;
+    const half = (isNumber(warmHours) ? Math.max(0, Math.min(16, warmHours)) : 0) * 30;
+    climate = { ...rest, warmFrom: clock(15 * 60 - half), warmTo: clock(15 * 60 + half) };
+  }
+  return {
+    ...project,
+    schemaVersion: 4,
+    climate,
+    house: isObject(project.house)
+      ? { electricity: { grid: true, solar: null }, garden: [], ...mapRooms(project.house, roomV3ToV4) }
+      : project.house,
+  };
+}
+
+function roomV3ToV4(room: Obj): Obj {
+  let needsDoor = true;
+  const walls = Array.isArray(room.walls)
+    ? room.walls.map((wall: unknown, i) => {
+        if (!isObject(wall)) return wall;
+        const length = i % 2 === 0 ? room.lengthM : room.widthM;
+        const height = room.ceilingHeightM;
+        if (!needsDoor || wall.outside !== false || !isNumber(length) || !isNumber(height) || length < 1) return { ...wall, doors: [] };
+        needsDoor = false;
+        const heightCm = Math.min(200, Math.floor(height * 100));
+        const door = { id: `${String(room.id)}-door`, kind: "inside", widthCm: 80, heightCm, fromLeftCm: Math.min(20, Math.floor(length * 100) - 80) };
+        return { ...wall, doors: [door] };
+      })
+    : room.walls;
+  return { shape: { kind: "rect" }, roof: null, ...room, walls, appliances: mapList(room.appliances, kettleV3ToV4) };
+}
+
+/** A kettle is now described by how often it is used; the total time stays the same. */
+function kettleV3ToV4(appliance: Obj): Obj {
+  if (appliance.type !== "kettle" || !Array.isArray(appliance.schedule) || appliance.schedule.length === 0) return appliance;
+  const ranges = appliance.schedule as TimeRange[];
+  try {
+    const minutes = scheduleMask(ranges).reduce((sum, on) => sum + on, 0);
+    return minutes > 0 ? { ...appliance, use: { times: ranges.length, minutes: minutes / ranges.length } } : appliance;
+  } catch {
+    return appliance; // The validation reports the broken time.
+  }
+}
+
 /** One step per old version. A new version adds one line here. */
 const STEPS: Record<number, (project: Obj) => Obj> = {
   1: v1ToV2,
   2: v2ToV3,
+  3: v3ToV4,
 };
 
 /**

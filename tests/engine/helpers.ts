@@ -20,6 +20,8 @@ export function squareRoom({ areaM2 = 10, outsideWalls = 2, glass = "double", ..
   return {
     id: nextId("r"),
     name: "Room",
+    shape: { kind: "rect" },
+    roof: null,
     lengthM: side,
     widthM: side,
     ceilingHeightM: height,
@@ -30,6 +32,7 @@ export function squareRoom({ areaM2 = 10, outsideWalls = 2, glass = "double", ..
         i < outsideWalls
           ? [{ id: nextId("w"), widthCm: side * 40, heightCm: height * 50, fromLeftCm: side * 30, sillCm: height * 35, glass, shade: "none" as const }]
           : [],
+      doors: [],
     })),
     people: { adults: 0, children: 0, schedule: [] },
     targetTempC: 21,
@@ -42,13 +45,14 @@ export const room = (appliances: Appliance[], name = "Room"): Room => squareRoom
 
 export function houseOf(...storeys: Room[][]): House {
   const floors = storeys.map((rooms, level) => ({ id: `f${level}`, name: `F${level}`, level, rooms }));
-  return { id: "h", name: "H", topFaces: "N", heatSources: [], floors };
+  return { id: "h", name: "H", topFaces: "N", electricity: { grid: true, solar: null }, heatSources: [], floors, garden: [] };
 }
 
 export const climate = (patch: Partial<Climate> = {}): Climate => ({
   coldestC: 0,
   warmestC: 8,
-  warmHours: 0,
+  warmFrom: "15:00",
+  warmTo: "15:00",
   sunshineHours: 0,
   season: "winter",
   groundC: 10,
@@ -58,8 +62,8 @@ export const climate = (patch: Partial<Climate> = {}): Climate => ({
 /** A project with one floor holding the given rooms. */
 export function project(rooms: Room[], pricePerKWh = 0.3): Project {
   return {
-    schemaVersion: 3,
-    house: { id: "h", name: "Test house", topFaces: "N", heatSources: [], floors: [{ id: "f", name: "Ground floor", level: 0, rooms }] },
+    schemaVersion: 4,
+    house: { ...houseOf(), floors: [{ id: "f", name: "Ground floor", level: 0, rooms }] },
     tariff: { pricePerKWh, currency: "EUR" },
     climate: climate(),
     options: { sun: false, people: true },

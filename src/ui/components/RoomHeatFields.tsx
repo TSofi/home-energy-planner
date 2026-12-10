@@ -3,6 +3,7 @@ import { INSULATION_LEVELS, type Floor, type InsulationLevel, type Room } from "
 import { ROOM_RANGE } from "../../domain/validate";
 import { INSULATION_LABELS, INSULATION_NOTES } from "../glossary";
 import type { ProjectAction, RoomHeatField } from "../state/projectReducer";
+import { wallsText } from "../surfaceNames";
 import { NumberField } from "./fields";
 import { InfoTip } from "./InfoTip";
 
@@ -10,16 +11,6 @@ interface Props {
   room: Room;
   floors: Floor[];
   dispatch: (action: ProjectAction) => void;
-}
-
-const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
-
-/** For example "2 outside walls, 1 window". */
-export function wallsText(room: Room): string {
-  return `${plural(room.walls.filter((w) => w.outside).length, "outside wall")}, ${plural(
-    room.walls.reduce((n, w) => n + w.windows.length, 0),
-    "window",
-  )}`;
 }
 
 /** Insulation and wanted temperature of one room, and copying them to other rooms. */
@@ -71,7 +62,7 @@ export function RoomHeatFields({ room, floors, dispatch }: Props) {
 const COPY_FIELDS: { field: RoomHeatField; label: string; text: (room: Room) => string }[] = [
   { field: "insulation", label: "Insulation", text: (r) => INSULATION_LABELS[r.insulation] },
   { field: "targetTempC", label: "Wanted temperature", text: (r) => `${r.targetTempC} °C` },
-  { field: "walls", label: "Outside walls and windows", text: wallsText },
+  { field: "walls", label: "Walls, windows and doors", text: wallsText },
 ];
 
 function CopyPanel({ room, floors, dispatch, onClose }: Props & { onClose: () => void }) {

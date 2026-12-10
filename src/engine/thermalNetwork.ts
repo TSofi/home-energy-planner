@@ -1,6 +1,6 @@
-import { roomArea, wallLengthM, windowAreaM2 } from "./room";
+import { boxAreaM2, hasSlopedRoof, roomArea, roomSurfaces, roomVolume } from "./geometry";
 import { GLASS_U } from "./sun";
-import type { Floor, House, InsulationLevel, Room } from "./types";
+import type { DoorKind, Floor, House, InsulationLevel, Room } from "./types";
 
 /**
  * The house as a thermal network: every room is one heat store, a room with
@@ -21,20 +21,28 @@ export interface InsulationValues {
   ground: number;
   /** Room air replaced by outdoor air per hour (leaks and airing). */
   airChangesPerHour: number;
+  /** Heat stored by walls, furniture and air per m² of floor, J/(m²·K). */
+  capacityPerM2: number;
 }
 
-/** Typical values: low = old and not renovated, high = new or well renovated. */
+/** A brick house stores a lot of heat (medium-weight building), a tent almost none. */
+const HOUSE_CAPACITY = 165_000;
+const TENT_CAPACITY = 25_000;
+
+/** Heat through 1 m² of door per degree, W/(m²·K); a simple garage door also leaks air. Doors between rooms count as wall. */
+export const DOOR_U: Record<DoorKind, number> = { inside: 0, front: 1.6, front_old: 3, garage: 6.5, garage_insulated: 2 };
+
+/** Typical values: none = canvas tent, low = old and not renovated, high = new or well renovated. */
 export const INSULATION_VALUES: Record<InsulationLevel, InsulationValues> = {
-  low: { wall: 1.4, roof: 1.0, ground: 0.8, airChangesPerHour: 1.0 },
-  medium: { wall: 0.55, roof: 0.35, ground: 0.45, airChangesPerHour: 0.6 },
-  high: { wall: 0.25, roof: 0.18, ground: 0.25, airChangesPerHour: 0.4 },
+  none: { wall: 5, roof: 5, ground: 2, airChangesPerHour: 2.5, capacityPerM2: TENT_CAPACITY },
+  low: { wall: 1.4, roof: 1.0, ground: 0.8, airChangesPerHour: 1.0, capacityPerM2: HOUSE_CAPACITY },
+  medium: { wall: 0.55, roof: 0.35, ground: 0.45, airChangesPerHour: 0.6, capacityPerM2: HOUSE_CAPACITY },
+  high: { wall: 0.25, roof: 0.18, ground: 0.25, airChangesPerHour: 0.4, capacityPerM2: HOUSE_CAPACITY },
 };
 
 /** Between rooms, W/(m²·K). */
 const INSIDE_WALL_U = 1.5;
 const INSIDE_CEILING_U = 0.8;
-/** Heat stored by walls, furniture and air per m² of floor, J/(m²·K) (medium-weight building). */
-export const ROOM_CAPACITY_PER_M2 = 165_000;
 /** Heat stored by a heated floor (about 5 cm of screed), J/(m²·K). */
 export const HEATED_FLOOR_CAPACITY_PER_M2 = 100_000;
 /** Heat passing from a warm floor into the room, W/(m²·K). */
@@ -43,7 +51,7 @@ export const HEATED_FLOOR_TO_ROOM_U = 9;
 const AIR_HEAT_WH = 0.34;
 
 /** Where a room loses heat, for showing it to the user. */
-export const LOSS_PARTS = ["walls", "windows", "roof", "floor", "air"] as const;
+export const LOSS_PARTS = ["walls", "windows", "doors", "roof", "floor", "air"] as const;
 export type LossPart = (typeof LOSS_PARTS)[number];
 
 export interface Loss {
@@ -72,16 +80,15 @@ export interface ThermalNetwork {
   roomNode: Map<string, number>;
   /** Only rooms with floor heating have one. */
   floorNode: Map<string, number>;
-  /** W/K through the solid part of each of the four walls, to the outdoor air. */
-  wallLoss: Map<string, number[]>;
-  /** W/K through the roof. */
-  roofLoss: Map<string, number>;
+  /** W/K through the solid part of each surface of the room, to the outdoor air. */
+  solidLoss: Map<string, number[]>;
+  /** W/K through a flat roof. */
+  flatRoofLoss: Map<string, number>;
 }
 
 const area = (room: Room) => Math.max(roomArea(room), 0.1);
 const totalArea = (rooms: Room[]) => rooms.reduce((sum, r) => sum + area(r), 0);
-const wallArea = (room: Room, wall: number) => wallLengthM(room, wall) * room.ceilingHeightM;
-const insideWallArea = (room: Room) => room.walls.reduce((sum, w, i) => sum + (w.outside ? 0 : wallArea(room, i)), 0);
+const insideWallArea = (room: Room) => roomSurfaces(room).reduce((sum, s) => sum + (room.walls[s.index].outside ? 0 : s.areaM2), 0);
 
 /** Floors with rooms, from bottom to top; floors with the same level number are one storey. */
 function storeys(floors: Floor[]): { level: number; rooms: Room[] }[] {
@@ -96,8 +103,8 @@ export function buildThermalNetwork(house: House): ThermalNetwork {
   const nodes: ThermalNode[] = [];
   const roomNode = new Map<string, number>();
   const floorNode = new Map<string, number>();
-  const wallLoss = new Map<string, number[]>();
-  const roofLoss = new Map<string, number>();
+  const solidLoss = new Map<string, number[]>();
+  const flatRoofLoss = new Map<string, number>();
   const addLoss = (node: ThermalNode, part: LossPart, to: Loss["to"], conductance: number) => {
     if (conductance <= 0) return;
     node.losses.push({ part, to, conductance });
@@ -118,7 +125,7 @@ export function buildThermalNetwork(house: House): ThermalNetwork {
 
   for (const { rooms } of levels) {
     for (const room of rooms) {
-      const node = addNode(room.id, "room", area(room) * ROOM_CAPACITY_PER_M2);
+      const node = addNode(room.id, "room", area(room) * INSULATION_VALUES[room.insulation].capacityPerM2);
       roomNode.set(room.id, node);
       if (room.appliances.some((a) => a.type === "floor_heating")) {
         const floor = addNode(room.id, "floor", area(room) * HEATED_FLOOR_CAPACITY_PER_M2);
@@ -140,23 +147,27 @@ export function buildThermalNetwork(house: House): ThermalNetwork {
       const u = INSULATION_VALUES[room.insulation];
       const node = nodes[roomNode.get(room.id)!];
 
-      const solid = room.walls.map((wall, i) => {
+      const solid = roomSurfaces(room).map((s) => {
+        const wall = room.walls[s.index];
         if (!wall.outside) return 0;
-        const whole = wallArea(room, i);
-        const windows = wall.windows.reduce((sum, w) => sum + windowAreaM2(w), 0);
-        // Windows can never be larger than the wall they are in.
-        const scale = windows > whole ? whole / windows : 1;
-        for (const w of wall.windows) addLoss(node, "windows", "outside", windowAreaM2(w) * scale * GLASS_U[w.glass]);
-        return Math.max(0, whole - windows) * u.wall;
+        const openings = [...wall.windows, ...wall.doors].reduce((sum, w) => sum + boxAreaM2(w), 0);
+        // Windows and doors can never be larger than the wall they are in.
+        const scale = openings > s.areaM2 ? s.areaM2 / openings : 1;
+        for (const w of wall.windows) addLoss(node, "windows", "outside", boxAreaM2(w) * scale * GLASS_U[w.glass]);
+        for (const d of wall.doors) addLoss(node, "doors", "outside", boxAreaM2(d) * scale * (DOOR_U[d.kind] || u.wall));
+        const loss = Math.max(0, s.areaM2 - openings) * (s.kind === "roof" ? u.roof : u.wall);
+        // Basement walls touch the ground, so the sun does not reach them either.
+        const buried = level < 0 && s.kind === "wall";
+        addLoss(node, s.kind === "roof" ? "roof" : "walls", buried ? "ground" : "outside", loss);
+        return buried ? 0 : loss;
       });
-      // Basement walls touch the ground, so the sun does not reach them either.
-      for (const w of solid) addLoss(node, "walls", level < 0 ? "ground" : "outside", w);
-      wallLoss.set(room.id, level < 0 ? solid.map(() => 0) : solid);
+      solidLoss.set(room.id, solid);
 
-      const roof = area(room) * (1 - coveredAbove) * u.roof;
+      // Under a sloped roof the roof sides above are already counted.
+      const roof = hasSlopedRoof(room) ? 0 : area(room) * (1 - coveredAbove) * u.roof;
       addLoss(node, "roof", "outside", roof);
-      roofLoss.set(room.id, roof);
-      addLoss(node, "air", "outside", AIR_HEAT_WH * u.airChangesPerHour * area(room) * room.ceilingHeightM);
+      flatRoofLoss.set(room.id, roof);
+      addLoss(node, "air", "outside", AIR_HEAT_WH * u.airChangesPerHour * roomVolume(room));
       addLoss(nodes[underside(room)], "floor", index === 0 || level <= 0 ? "ground" : "outside", area(room) * (1 - coveredBelow) * u.ground);
     }
 
@@ -175,6 +186,7 @@ export function buildThermalNetwork(house: House): ThermalNetwork {
       const upper = totalArea(above.rooms);
       const overlap = Math.min(here, upper);
       for (const lowerRoom of rooms) {
+        if (hasSlopedRoof(lowerRoom)) continue;
         for (const upperRoom of above.rooms) {
           const shared = overlap * (area(lowerRoom) / here) * (area(upperRoom) / upper);
           link(roomNode.get(lowerRoom.id)!, underside(upperRoom), shared * INSIDE_CEILING_U);
@@ -183,7 +195,7 @@ export function buildThermalNetwork(house: House): ThermalNetwork {
     }
   });
 
-  return { nodes, roomNode, floorNode, wallLoss, roofLoss };
+  return { nodes, roomNode, floorNode, solidLoss, flatRoofLoss };
 }
 
 /** Heat flowing into a node from everything around it, in watts. */
@@ -195,14 +207,14 @@ export function heatFlowInto(net: ThermalNetwork, temps: ArrayLike<number>, inde
   return flow;
 }
 
-/** Steps per minute that keep the calculation stable, also for very small rooms. */
+/** Steps per minute that keep the calculation exact, also for tents and very small rooms. */
 export function stepsPerMinute(net: ThermalNetwork): number {
   let fastest = 0;
   for (const n of net.nodes) {
     const total = n.toOutside + n.toGround + n.links.reduce((s, l) => s + l.conductance, 0);
     fastest = Math.max(fastest, total / n.capacity);
   }
-  return Math.max(1, Math.ceil((60 * fastest) / 0.1));
+  return Math.max(1, Math.ceil((60 * fastest) / 0.01));
 }
 
 /** The network as plain arrays, for the many small steps of a simulation. */

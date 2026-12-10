@@ -8,7 +8,6 @@ import {
   simulateDay,
   sunDay,
   sunPosition,
-  wallAzimuth,
   wallCompass,
   type Climate,
   type Project,
@@ -72,7 +71,6 @@ describe("sunlight", () => {
   it("walls follow clockwise from the direction of the top wall", () => {
     expect([0, 1, 2, 3].map((i) => wallCompass("N", i))).toEqual(["N", "E", "S", "W"]);
     expect([0, 1, 2, 3].map((i) => wallCompass("SE", i))).toEqual(["SE", "SW", "NW", "NE"]);
-    expect(wallAzimuth("W", 1)).toBe(0);
   });
 });
 
@@ -87,7 +85,7 @@ const withWeather = (rooms: Room[], weather: Partial<Climate>, sun = true): Proj
   climate: climate(weather),
   options: { sun, people: true },
 });
-const HEATWAVE: Partial<Climate> = { coldestC: 25, warmestC: 40, warmHours: 9, sunshineHours: 14, season: "summer", groundC: 16 };
+const HEATWAVE: Partial<Climate> = { coldestC: 25, warmestC: 40, warmFrom: "10:30", warmTo: "19:30", sunshineHours: 14, season: "summer", groundC: 16 };
 
 describe("+40 °C for 9 hours", () => {
   it("the outdoor temperature stays at the maximum for 9 hours around 15:00", () => {

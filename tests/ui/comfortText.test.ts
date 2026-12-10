@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RoomGains, RoomHeatResult } from "../../src/engine";
 import { comfortText } from "../../src/ui/components/HeatResults";
 
-const gains: RoomGains = { heatersW: [], appliancesW: [], peopleW: [], sunW: [] };
+const gains: RoomGains = { heatersW: [], appliancesW: [], peopleW: [], sunW: [], poolW: [] };
 
 const heat = (patch: Partial<RoomHeatResult>) => ({
   heat: { targetTempC: 21, tempC: [], minC: 21, maxC: 21, heatingKWh: 0, heatingFuelKWh: 0, gains, neededHeatW: 800, availableHeatW: 1500, availableCoolW: 0, ...patch },

@@ -1,9 +1,10 @@
 import {
   GLASS_TYPES,
   HEAT_SOURCE_KINDS,
-  fitRoomWindows,
+  fitRoom,
   isClimateAppliance,
-  wallLengthM,
+  reshape,
+  roomSurfaces,
   type ApplianceType,
   type Climate,
   type Floor,
@@ -12,8 +13,8 @@ import {
   type Room,
   type Wall,
 } from "../engine";
-import { newHeatSource, newWindow } from "./defaults";
-import { newAppliance, newFloor, newProject, newRoom } from "./factories";
+import { newDoor, newHeatSource, newWindow } from "./defaults";
+import { addedFloor, newAppliance, newFloor, newProject, newRoom } from "./factories";
 import { allRooms, hasHeating, radiatorPowerW } from "./heating";
 
 /** Synthetic data for trying the app out quickly. Used by the admin panel only. */
@@ -40,24 +41,25 @@ function randomFrom(seed: number) {
 type Random = ReturnType<typeof randomFrom>;
 
 function climateFor(scenario: Scenario, random: Random): Climate {
-  const day = (coldestC: number, swing: number, warmHours: number, sunshineHours: number, season: Climate["season"], groundC: number): Climate => ({
+  const day = (coldestC: number, swing: number, [warmFrom, warmTo]: [string, string], sunshineHours: number, season: Climate["season"], groundC: number): Climate => ({
     coldestC,
     warmestC: coldestC + swing,
-    warmHours,
+    warmFrom,
+    warmTo,
     sunshineHours,
     season,
     groundC,
   });
   switch (scenario) {
     case "winter":
-      return day(random.whole(-15, -3), random.whole(3, 8), 0, random.whole(0, 7), "winter", 8);
+      return day(random.whole(-15, -3), random.whole(3, 8), ["15:00", "15:00"], random.whole(0, 7), "winter", 8);
     case "spring":
-      return day(random.whole(2, 8), random.whole(6, 12), 2, random.whole(2, 10), "spring", 10);
+      return day(random.whole(2, 8), random.whole(6, 12), ["14:00", "16:00"], random.whole(2, 10), "spring", 10);
     case "summer":
-      return day(random.whole(14, 18), random.whole(8, 13), 4, random.whole(6, 14), "summer", 14);
+      return day(random.whole(14, 18), random.whole(8, 13), ["13:00", "17:00"], random.whole(6, 14), "summer", 14);
     case "heatwave":
       // +40 °C for 9 hours under a clear sky.
-      return day(25, 15, 9, 14, "summer", 16);
+      return day(25, 15, ["10:30", "19:30"], 14, "summer", 16);
   }
 }
 
@@ -84,12 +86,18 @@ function randomWalls(kind: RoomKind, room: Room, random: Random): Wall[] {
   const count = kind === "garage" ? 3 : random.whole(1, 3);
   const first = random.whole(0, 3);
   const glass = random.pick(GLASS_TYPES);
-  return room.walls.map((_, i) => {
-    const outside = (i - first + 4) % 4 < count;
-    if (!outside || !random.chance(i === first ? 1 : 0.5)) return { outside, windows: [] };
+  let door = false;
+  return roomSurfaces(room).map((s) => {
+    const outside = s.kind === "roof" || (s.side - first + 4) % 4 < count;
+    if (!outside && !door) {
+      door = true;
+      return { outside, windows: [], doors: [newDoor("inside")] };
+    }
+    const gate = kind === "garage" && s.side === first ? [newDoor("garage", { fromLeftCm: 40 })] : [];
+    if (!outside || gate.length > 0 || !random.chance(s.side === first ? 1 : 0.5)) return { outside, windows: [], doors: gate };
     const small = kind === "garage" || kind === "bathroom";
     const widthCm = small ? 70 : random.whole(8, 20) * 10;
-    const length = wallLengthM(room, i) * 100;
+    const length = s.lengthM * 100;
     return {
       outside,
       windows: [
@@ -102,6 +110,7 @@ function randomWalls(kind: RoomKind, room: Room, random: Random): Wall[] {
           shade: random.pick(["none", "inside", "outside"] as const),
         }),
       ],
+      doors: [],
     };
   });
 }
@@ -116,7 +125,7 @@ export function fillTestData(project: Project, scenario: Scenario, seed: number)
   const climate = climateFor(scenario, random);
   const houseLevel = random.pick<InsulationLevel>(["low", "medium", "high"]);
   // Half of the houses are heated with electricity only.
-  const central = random.chance(0.5) ? random.pick(HEAT_SOURCE_KINDS.filter((k) => k !== "wood")) : undefined;
+  const central = random.chance(0.5) ? random.pick(HEAT_SOURCE_KINDS.filter((k) => k !== "wood" && k !== "bottled_gas")) : undefined;
   const heatSources = [...project.house.heatSources];
   if (central && !heatSources.some((s) => s.kind === central)) heatSources.push(newHeatSource(central));
 
@@ -146,7 +155,7 @@ export function fillTestData(project: Project, scenario: Scenario, seed: number)
         const type = HEATER_FOR[kind];
         filled.appliances.push({ ...newAppliance(type), ...(central && type !== "garage_heater" && { source: central }) });
       }
-      return fitRoomWindows(filled);
+      return fitRoom(filled);
     }),
   }));
   return { ...project, climate, options: { sun: true, people: true }, house: { ...project.house, heatSources, floors } };
@@ -178,8 +187,14 @@ export function randomHouse(scenario: Scenario, seed: number): Project {
     ];
     floors.push(floor);
   }
+  // Some variety: an L-shaped living room, an oval office, an open room under the roof.
+  if (random.chance(0.4)) {
+    ground.rooms[1] = reshape(ground.rooms[1], { shape: { kind: "L", corner: random.pick([0, 1, 2, 3] as const), cutLengthM: 2, cutWidthM: 1.8 } });
+  }
+  if (floors.length > 1 && random.chance(0.4)) floors[1].rooms[1] = reshape(floors[1].rooms[1], { shape: { kind: "oval" } });
 
   const base = newProject();
+  if (random.chance(0.4)) floors.push(addedFloor({ ...base.house, floors }, "attic"));
   const house = { ...base.house, name: `Test house ${seed} (${scenario})`, topFaces: random.pick(["N", "NE", "E", "S"] as const), floors };
   const project = fillTestData({ ...base, house }, scenario, seed);
   for (const r of allRooms(project)) {
@@ -190,4 +205,43 @@ export function randomHouse(scenario: Scenario, seed: number): Project {
     }
   }
   return project;
+}
+
+/** Two tents and a wooden hut without any electricity; heated with wood and bottled gas. */
+export function glampingSite(): Project {
+  const base = newProject();
+  const floor = { ...newFloor(0), name: "Camp" };
+  const evening = [{ start: "18:00", end: "08:00" }];
+  const tent = (name: string, adults: number, children: number, oval: boolean): Room => {
+    const plain: Room = {
+      ...newRoom(name),
+      lengthM: 5,
+      widthM: 5,
+      ceilingHeightM: 2.8,
+      insulation: "none",
+      targetTempC: 18,
+      people: { adults, children, schedule: evening },
+      walls: [0, 1, 2, 3].map((i) => ({ outside: true, windows: [], doors: i === 2 ? [newDoor("front_old", { fromLeftCm: 150 })] : [] })),
+    };
+    return fitRoom(oval ? reshape(plain, { shape: { kind: "oval" } }) : plain);
+  };
+  const round = tent("Round tent", 2, 0, true);
+  round.appliances = [{ ...newAppliance("wood_stove"), powerW: 7000, schedule: evening, source: "wood" }, newAppliance("bed")];
+  const family = tent("Family tent", 2, 2, false);
+  family.appliances = [{ ...newAppliance("gas_heater"), powerW: 4200, schedule: evening, source: "bottled_gas" }, newAppliance("bed")];
+  const hut = { ...tent("Wooden hut", 2, 0, false), insulation: "medium" as const, lengthM: 4, widthM: 4 };
+  hut.walls = hut.walls.map((w, i) => (i === 0 ? { ...w, windows: [newWindow()] } : w));
+  hut.appliances = [{ ...newAppliance("wood_stove"), powerW: 4000, schedule: evening, source: "wood" }, newAppliance("table")];
+  floor.rooms = [round, family, fitRoom(hut)];
+  return {
+    ...base,
+    climate: { coldestC: 6, warmestC: 17, warmFrom: "13:00", warmTo: "16:00", sunshineHours: 7, season: "spring", groundC: 11 },
+    house: {
+      ...base.house,
+      name: "Glamping site",
+      electricity: { grid: false, solar: null },
+      heatSources: [{ ...newHeatSource("wood"), unit: "kg", pricePerUnit: 0.25 }, newHeatSource("bottled_gas")],
+      floors: [floor],
+    },
+  };
 }

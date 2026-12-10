@@ -1,6 +1,8 @@
 import { ADULT_HEAT_W, CHILD_HEAT_W, hasThermostat, heatPerWatt, isClimateAppliance, isCooling } from "./applianceHeat";
-import { roomArea } from "./room";
-import { shadeClosed, sunOnRoom, type RoomSun, type SunMinute } from "./sun";
+import { energyPerWatt, hasElectricity, missesFuel, solarOnly, sourceOf } from "./fuels";
+import { roomArea } from "./geometry";
+import { poolCapacity, poolFlows } from "./pool";
+import { shadeClosed, solarPower, sunOnRoom, type RoomSun, type SunMinute } from "./sun";
 import {
   HEATED_FLOOR_TO_ROOM_U,
   LOSS_PARTS,
@@ -14,7 +16,8 @@ import {
   type ThermalNetwork,
 } from "./thermalNetwork";
 import { MINUTES_PER_DAY, scheduleMask } from "./time";
-import type { Appliance, DayResult, House, Room, RoomGains } from "./types";
+import type { Appliance, DayResult, House, Pool, Room, RoomGains } from "./types";
+import { operation } from "./usage";
 
 /**
  * A thermostat keeps a heated floor at most this much warmer than the wanted room
@@ -25,30 +28,72 @@ export const MAX_FLOOR_ABOVE_ROOM_C = 9;
 const FLOOR_RESPONSE_SECONDS = 30 * 60;
 const MAX_DAYS = 120;
 const SETTLED_C = 0.005;
+/** Part of the energy that is lost when charging a battery, and again when using it. */
+const BATTERY_EFFICIENCY = 0.95;
 
-export interface HeatDay {
+export interface HouseDay {
   /** Room temperature at the end of each minute, by room id. */
   tempC: Map<string, number[]>;
   /** Warm-floor temperature at the end of each minute, for rooms with floor heating. */
   floorTempC: Map<string, number[]>;
-  /** Share of full power per minute (0-1), by appliance id, for thermostat appliances only. */
-  duty: Map<string, number[]>;
+  /** Water temperature at the end of each minute, by appliance id of the pool. */
+  waterC: Map<string, number[]>;
   /** Heat entering each room, by room id. */
   gains: Map<string, RoomGains>;
+  /** How much each appliance really ran per minute (0-1), by appliance id. */
+  share: Map<string, number[]>;
+  /** Electric power of each appliance per minute, by appliance id. */
+  electricW: Map<string, number[]>;
+  /** Electricity of the whole house per minute. */
+  solarW: number[];
+  solarUnusedW: number[];
+  gridW: number[];
+  batteryKWh: number[];
+  /** Appliances that may only use solar power are not part of what the grid has to deliver. */
+  solarOnlyW: number[];
+  /** Minutes with less electricity than wanted. */
+  shortMinutes: number;
 }
 
-/** Heat besides the appliances. Leave a part out and it is not counted. */
-export interface HeatDayOptions {
-  sun?: SunMinute[];
+/** Weather and people. Leave a part out and it is not counted as heat in the rooms. */
+export interface HouseDayOptions {
+  /** Sunlight for the solar panels and the pool. */
+  light?: SunMinute[];
+  /** Whether the sun warms the rooms too. */
+  sunInRooms?: boolean;
   people?: boolean;
 }
 
+/**
+ * Who gets electricity when there is not enough:
+ * - free:    the grid delivers whatever is missing; fuel heaters are always free
+ * - first:   no grid; lamps, fridge, cooking share the solar power first
+ * - limited: heating without grid, and everything set to "solar panels only"
+ */
+type Tier = "free" | "first" | "limited";
+
+/** One value per minute. Typed arrays make the many small steps several times faster. */
+type Series = Float64Array;
+const zeros = (): Series => new Float64Array(MINUTES_PER_DAY);
+const list = (series: Series): number[] => Array.from(series);
+const perTier = <T,>(make: () => T): Record<Tier, T> => ({ free: make(), first: make(), limited: make() });
+
+/** An appliance that a temperature switches on and off. */
 interface Controlled {
   appliance: Appliance;
   /** Heat at full power, always positive. */
   heatW: number;
-  mask: Uint8Array;
-  duty: number[];
+  /** Electricity at full power, beyond standby. */
+  electricW: number;
+  limited: boolean;
+  mask: Series;
+  duty: Series;
+}
+
+/** Thermostat appliances of one kind: fed by limited solar power, or by anything else. */
+interface Group {
+  limited: Controlled[];
+  free: Controlled[];
 }
 
 interface RoomPlan {
@@ -57,21 +102,32 @@ interface RoomPlan {
   floor: number | undefined;
   /** W/K between the warm floor and the room. */
   floorToRoom: number;
-  /** Heating appliances without thermostat, per minute; part of fixedRoomW / fixedFloorW. */
-  plainHeatW: number[];
-  gains: RoomGains;
-  sun: RoomSun | undefined;
-  /** Heat that does not depend on the room temperature, per minute. */
-  fixedRoomW: number[];
-  fixedFloorW: number[];
-  heaters: Controlled[];
-  floorHeaters: Controlled[];
-  coolers: Controlled[];
+  gains: Record<keyof RoomGains, Series>;
+  sun: Record<keyof RoomSun, Series> | undefined;
+  /** Heat of appliances without thermostat, per minute, by who feeds them. */
+  plainRoom: Record<Tier, Series>;
+  plainFloor: Record<Tier, Series>;
+  waste: Record<Tier, Series>;
+  /** True when some of the heat above depends on solar power. */
+  scaled: boolean;
+  heaters: Group;
+  floorHeaters: Group;
+  coolers: Group;
   /** Cooling without thermostat: uses full power, but never cools below the wanted temperature. */
   plainCoolers: Controlled[];
+  pools: PoolPlan[];
 }
 
-const zeros = () => new Array<number>(MINUTES_PER_DAY).fill(0);
+interface PoolPlan {
+  pool: Pool;
+  /** Undefined = in the garden. */
+  room: RoomPlan | undefined;
+  heater: Controlled;
+  swimming: Uint8Array;
+  capacity: number;
+  waterC: number;
+  record: Series;
+}
 
 /** Heat given by the people in a room, per minute. */
 export function peopleHeatW(room: Room): number[] {
@@ -79,132 +135,364 @@ export function peopleHeatW(room: Room): number[] {
   return Array.from(scheduleMask(room.people.schedule), (here) => here * watts);
 }
 
-function planRoom(room: Room, house: House, net: ThermalNetwork, options: HeatDayOptions): RoomPlan {
-  const node = net.roomNode.get(room.id)!;
-  const floor = net.floorNode.get(room.id);
-  const gains: RoomGains = {
-    heatersW: zeros(),
-    appliancesW: zeros(),
-    peopleW: options.people ? peopleHeatW(room) : zeros(),
-    sunW: zeros(),
-  };
-  const plan: RoomPlan = {
-    room,
-    node,
-    floor,
-    floorToRoom: net.nodes[node].links.find((l) => l.node === floor)?.conductance ?? 0,
-    plainHeatW: zeros(),
-    gains,
-    sun: options.sun && sunOnRoom(room, house.topFaces, options.sun, net.wallLoss.get(room.id)!, net.roofLoss.get(room.id)!),
-    fixedRoomW: [...gains.peopleW],
-    fixedFloorW: zeros(),
-    heaters: [],
-    floorHeaters: [],
-    coolers: [],
-    plainCoolers: [],
-  };
-  for (const appliance of room.appliances) {
-    const mask = scheduleMask(appliance.schedule);
-    const heatW = appliance.powerW * heatPerWatt(appliance);
-    const controlled = { appliance, heatW: Math.abs(heatW), mask, duty: zeros() };
-    if (isCooling(appliance)) {
-      (hasThermostat(appliance) ? plan.coolers : plan.plainCoolers).push(controlled);
-    } else if (hasThermostat(appliance)) {
-      (appliance.type === "floor_heating" ? plan.floorHeaters : plan.heaters).push(controlled);
-    } else {
-      const target = appliance.type === "floor_heating" ? plan.fixedFloorW : plan.fixedRoomW;
-      // Standby power of lamps, TVs etc. is heat as well.
-      const idle = isClimateAppliance(appliance.type) ? 0 : appliance.standbyW * heatPerWatt(appliance);
-      const group = isClimateAppliance(appliance.type) ? plan.plainHeatW : gains.appliancesW;
-      for (let m = 0; m < MINUTES_PER_DAY; m++) {
-        const watts = mask[m] ? heatW : idle;
-        target[m] += watts;
-        group[m] += watts;
-      }
-    }
-  }
-  return plan;
+interface Delivered {
+  heat: number;
+  electric: number;
 }
+const NOTHING: Delivered = { heat: 0, electric: 0 };
 
 /** Runs a group of appliances just enough to give `neededW`; returns the heat they give. */
-function run(group: Controlled[], neededW: number, minute: number, weight: number): number {
-  if (group.length === 0 || neededW <= 0) return 0;
+function run(group: Controlled[], neededW: number, minute: number, scale: number, weight: number): Delivered {
+  if (group.length === 0 || neededW <= 0) return NOTHING;
   let available = 0;
-  for (const c of group) if (c.mask[minute]) available += c.heatW;
-  if (available <= 0) return 0;
-  const duty = Math.min(1, neededW / available);
-  for (const c of group) if (c.mask[minute]) c.duty[minute] += duty * weight;
-  return duty * available;
+  for (const c of group) available += c.heatW * c.mask[minute];
+  if (available <= 0) return NOTHING;
+  const duty = Math.min(1, neededW / available) * scale;
+  let electric = 0;
+  for (const c of group) {
+    const share = duty * c.mask[minute];
+    c.duty[minute] += share * weight;
+    electric += share * c.electricW;
+  }
+  return { heat: duty * available, electric };
+}
+
+/** Electricity a group would like to have to give `neededW`. */
+function wish(group: Controlled[], neededW: number, minute: number): Delivered {
+  return run(group, neededW, minute, 1, 0);
 }
 
 /**
- * Room temperatures and thermostat behaviour over one day. Every day is taken to
- * be the same, so days are repeated until one starts and ends at the same
- * temperatures; that day is returned. This way a starting temperature does not
- * give or take "free" heat.
+ * One day of the whole house: room and pool temperatures, thermostats, solar
+ * panels and battery, minute by minute. Every day is taken to be the same, so
+ * days are repeated until one starts and ends in the same state; that day is
+ * returned. This way the start does not give or take "free" heat.
  *
  * Thermostats are modelled as running at partial power (the average of a real
  * one that switches on and off).
  */
-export function simulateHeatDay(house: House, outsideC: readonly number[], groundC: number, options: HeatDayOptions = {}): HeatDay {
+export function simulateHouseDay(house: House, outsideC: readonly number[], groundC: number, options: HouseDayOptions = {}): HouseDay {
   const net = buildThermalNetwork(house);
   const fast = toFastNetwork(net);
-  const plans = house.floors.flatMap((f) => f.rooms).map((room) => planRoom(room, house, net, options));
+  const { grid, solar } = house.electricity;
+  const powered = hasElectricity(house);
+  const solarW = solar && options.light ? Float64Array.from(solarPower(solar, options.light)) : zeros();
+  const batteryWh = (solar?.batteryKWh ?? 0) * 1000;
+  const sunWm2 = options.light ? Float64Array.from(options.light, (s) => s.horizontal) : zeros();
+  const outsideSeries = Float64Array.from(outsideC);
+
+  /** Electricity of appliances without thermostat, and standby, per minute. */
+  const load = perTier(zeros);
+  const scale = perTier(() => zeros().fill(1));
+  const plain: { appliance: Appliance; tier: Tier; base: Series; wishW: Series }[] = [];
+  const controlled: { item: Controlled; standby: Tier; pump: Series | undefined }[] = [];
+  const pools: PoolPlan[] = [];
+
+  const tierOf = (a: Appliance, electric: boolean): Tier => {
+    if (!electric) return "free";
+    if (solarOnly(a)) return "limited";
+    if (grid) return "free";
+    return isClimateAppliance(a.type) || a.type === "pool" ? "limited" : "first";
+  };
+
+  const addAppliance = (a: Appliance, plan: RoomPlan | undefined) => {
+    const use = energyPerWatt(sourceOf(a, house.heatSources));
+    const onW = a.powerW * use.electric;
+    const base = missesFuel(a, house.heatSources) ? zeros() : Float64Array.from(operation(a));
+    const tier = tierOf(a, onW > 0);
+    // Standby and pumps are small: without grid they belong to the first group.
+    const small: Tier = grid ? "free" : "first";
+    const heat = heatPerWatt(a);
+
+    if (hasThermostat(a) || isCooling(a)) {
+      const item: Controlled = {
+        appliance: a,
+        heatW: Math.abs(a.powerW * (a.type === "pool" ? 1 : heat)),
+        electricW: Math.max(0, onW - a.standbyW),
+        limited: tier === "limited",
+        mask: base,
+        duty: zeros(),
+      };
+      if (a.type === "pool" && a.pool) {
+        const pumpW = a.pool.pumpW;
+        const pump = base.map((on) => on * pumpW);
+        pump.forEach((w, m) => (load[small][m] += w + a.standbyW));
+        controlled.push({ item, standby: small, pump });
+        const planned: PoolPlan = {
+          pool: a.pool,
+          room: plan,
+          heater: item,
+          swimming: scheduleMask(a.pool.swimming),
+          capacity: poolCapacity(a.pool),
+          waterC: a.pool.waterC,
+          record: zeros(),
+        };
+        pools.push(planned);
+        plan?.pools.push(planned);
+        return;
+      }
+      if (hasThermostat(a)) {
+        for (let m = 0; m < MINUTES_PER_DAY; m++) load[small][m] += a.standbyW;
+        controlled.push({ item, standby: small, pump: undefined });
+        if (plan) {
+          const group = isCooling(a) ? plan.coolers : a.type === "floor_heating" ? plan.floorHeaters : plan.heaters;
+          group[item.limited ? "limited" : "free"].push(item);
+        }
+        return;
+      }
+      plan?.plainCoolers.push(item);
+    }
+
+    const wishW = base.map((on) => on * onW + (1 - on) * a.standbyW);
+    wishW.forEach((w, m) => (load[tier][m] += w));
+    plain.push({ appliance: a, tier, base, wishW });
+    if (!plan || isCooling(a)) return;
+    const climate = isClimateAppliance(a.type);
+    if (tier !== "free") plan.scaled = true;
+    const target = (climate ? (a.type === "floor_heating" ? plan.plainFloor : plan.plainRoom) : plan.waste)[tier];
+    for (let m = 0; m < MINUTES_PER_DAY; m++) target[m] += heat * (base[m] * a.powerW + (climate ? 0 : (1 - base[m]) * a.standbyW));
+  };
+
+  const plans = house.floors
+    .flatMap((f) => f.rooms)
+    .map((room): RoomPlan => {
+      const plan = emptyPlan(room, house, net, options);
+      for (const a of room.appliances) addAppliance(a, plan);
+      return plan;
+    });
+  for (const a of house.garden) addAppliance(a, undefined);
+
   const temps = new Float64Array(net.nodes.length);
   for (const p of plans) {
     temps[p.node] = p.room.targetTempC;
     if (p.floor !== undefined) temps[p.floor] = p.room.targetTempC;
   }
-
   const tempC = new Map(plans.map((p) => [p.room.id, zeros()]));
   const floorTempC = new Map(plans.filter((p) => p.floor !== undefined).map((p) => [p.room.id, zeros()]));
+  const gridW = zeros();
+  const solarUnusedW = zeros();
+  const batteryKWh = zeros();
+  const solarOnlyW = zeros();
+
   const steps = stepsPerMinute(net);
   const seconds = 60 / steps;
+  const hours = seconds / 3600;
+  const weight = 1 / steps;
   const heatW = new Float64Array(net.nodes.length);
   const flows = new Float64Array(net.nodes.length);
+  const needs = plans.map(() => ({ room: 0, floor: 0 }));
+  let storedWh = batteryWh / 2;
+  let lastScale = 1;
+  // Without anything that remembers the day before, one day is enough.
+  const days = plans.length > 0 || pools.length > 0 || batteryWh > 0 ? MAX_DAYS : 1;
+  const short = new Uint8Array(MINUTES_PER_DAY);
+  /** How much each temperature changed over the last day, for skipping ahead. */
+  let lastChange: number[] = [];
 
-  for (let day = 0; day < MAX_DAYS && plans.length > 0; day++) {
+  for (let day = 0; day < days; day++) {
     const start = Float64Array.from(temps);
-    for (const p of plans) {
-      for (const c of [...p.heaters, ...p.floorHeaters, ...p.coolers]) c.duty.fill(0);
-      p.gains.heatersW.fill(0);
-      p.gains.sunW.fill(0);
-    }
+    const startWater = pools.map((p) => p.waterC);
+    const startWh = storedWh;
+    short.fill(0);
+    for (const c of controlled) c.item.duty.fill(0);
+    for (const p of plans) for (const x of [p.gains.heatersW, p.gains.appliancesW, p.gains.sunW, p.gains.poolW]) x.fill(0);
+    for (const x of [gridW, solarUnusedW, solarOnlyW, scale.first, scale.limited]) x.fill(0);
 
     for (let minute = 0; minute < MINUTES_PER_DAY; minute++) {
+      const outside = outsideSeries[minute];
       for (let step = 0; step < steps; step++) {
-        heatFlows(fast, temps, outsideC[minute], groundC, flows);
-        for (const p of plans) controlRoom(p, fast.capacity, temps, flows, heatW, outsideC[minute], minute, seconds, 1 / steps);
+        heatFlows(fast, temps, outside, groundC, flows);
+
+        // 1. Electricity that is there: sun first, then the battery.
+        let sunLeft = solarW[minute];
+        let batteryLeft = (storedWh * BATTERY_EFFICIENCY) / hours;
+        const take = (watts: number) => {
+          const fromSun = Math.min(sunLeft, watts);
+          const fromBattery = Math.min(batteryLeft, watts - fromSun);
+          sunLeft -= fromSun;
+          batteryLeft -= fromBattery;
+          storedWh -= (fromBattery * hours) / BATTERY_EFFICIENCY;
+          return fromSun + fromBattery;
+        };
+        const firstW = load.first[minute];
+        const firstScale = firstW > 0 ? take(firstW) / firstW : powered ? 1 : 0;
+        scale.first[minute] += firstScale * weight;
+
+        // 2. What every room needs, and what its solar-fed heating would like to use.
+        let limitedWish = load.limited[minute];
+        plans.forEach((p, i) => {
+          const need = roomNeeds(p, fast.capacity, temps, flows, heatW, outside, groundC, minute, seconds, weight, firstScale, lastScale);
+          needs[i].room = need.room;
+          needs[i].floor = need.floor;
+          const floor = wish(p.floorHeaters.limited, need.floor, minute);
+          const air = wish(p.heaters.limited, need.room, minute);
+          const cool = wish(p.coolers.limited, -need.room, minute);
+          limitedWish += floor.electric + air.electric + cool.electric;
+        });
+        const poolNeeds = pools.map((p) => poolNeed(p, temps, outside, groundC, sunWm2[minute], minute, seconds));
+        pools.forEach((p, i) => {
+          if (p.heater.limited) limitedWish += wish([p.heater], poolNeeds[i], minute).electric;
+        });
+        const limitedScale = limitedWish > 0 ? take(limitedWish) / limitedWish : powered ? 1 : 0;
+        if ((firstW > 0 && firstScale < 0.99) || (limitedWish > 1 && limitedScale < 0.99)) short[minute] = 1;
+        lastScale = limitedScale;
+        scale.limited[minute] += limitedScale * weight;
+        solarOnlyW[minute] += limitedWish * limitedScale * weight;
+
+        // 3. Heat: first what solar power gives, then the other appliances add what is missing.
+        let freeW = load.free[minute];
+        plans.forEach((p, i) => {
+          const need = needs[i];
+          let heaters = 0;
+          if (p.floor !== undefined) {
+            const a = run(p.floorHeaters.limited, need.floor, minute, limitedScale, weight);
+            const b = run(p.floorHeaters.free, need.floor - a.heat, minute, 1, weight);
+            heatW[p.floor] += a.heat + b.heat;
+            heaters += a.heat + b.heat;
+            freeW += b.electric;
+          }
+          const a = run(p.heaters.limited, need.room, minute, limitedScale, weight);
+          const b = run(p.heaters.free, need.room - a.heat, minute, 1, weight);
+          const c = run(p.coolers.limited, -need.room, minute, limitedScale, weight);
+          const d = run(p.coolers.free, -need.room - c.heat, minute, 1, weight);
+          freeW += b.electric + d.electric;
+          let cooling = c.heat + d.heat;
+          for (const x of p.plainCoolers) {
+            cooling += run([x], -need.room - cooling, minute, x.limited ? limitedScale : powered ? 1 : 0, 0).heat;
+          }
+          const heat = a.heat + b.heat - cooling;
+          heatW[p.node] += heat;
+          p.gains.heatersW[minute] += (heaters + heat) * weight;
+        });
+        pools.forEach((p, i) => {
+          const heat = run([p.heater], poolNeeds[i], minute, p.heater.limited ? limitedScale : 1, weight);
+          if (!p.heater.limited) freeW += heat.electric;
+          p.waterC += ((heat.heat - poolNeeds[i] + (p.capacity * (p.pool.waterC - p.waterC)) / seconds) * seconds) / p.capacity;
+        });
+        gridW[minute] += (freeW - take(freeW)) * weight;
+
+        // 4. Sunshine that is left over charges the battery.
+        const charge = Math.min(sunLeft, (batteryWh - storedWh) / BATTERY_EFFICIENCY / hours);
+        if (charge > 0) storedWh += charge * hours * BATTERY_EFFICIENCY;
+        solarUnusedW[minute] += (sunLeft - Math.max(0, charge)) * weight;
+
         advance(fast, temps, flows, heatW, seconds);
       }
+      batteryKWh[minute] = storedWh / 1000;
       for (const p of plans) {
         tempC.get(p.room.id)![minute] = temps[p.node];
         if (p.floor !== undefined) floorTempC.get(p.room.id)![minute] = temps[p.floor];
       }
+      for (const p of pools) p.record[minute] = p.waterC;
     }
-    if (temps.every((t, i) => Math.abs(t - start[i]) < SETTLED_C)) break;
+    if (
+      temps.every((t, i) => Math.abs(t - start[i]) < SETTLED_C) &&
+      pools.every((p, i) => Math.abs(p.waterC - startWater[i]) < SETTLED_C) &&
+      Math.abs(storedWh - startWh) <= 0.002 * batteryWh
+    ) {
+      break;
+    }
+
+    // Heavy rooms and pools come closer to their final temperature by about the same
+    // factor every day. From two days in a row the end of that road can be estimated;
+    // the days after it correct what the estimate got wrong.
+    const change = [...temps.map((t, i) => t - start[i]), ...pools.map((p, i) => p.waterC - startWater[i])];
+    if (day % 3 === 2) {
+      const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i], 0);
+      const factor = Math.min(0.98, Math.max(0, dot(change, lastChange) / (dot(lastChange, lastChange) || 1)));
+      const ahead = factor / (1 - factor);
+      temps.forEach((_, i) => (temps[i] += change[i] * ahead));
+      pools.forEach((p, i) => (p.waterC += change[temps.length + i] * ahead));
+    }
+    lastChange = change;
   }
 
-  const duty = new Map<string, number[]>();
-  for (const p of plans) {
-    for (const c of [...p.heaters, ...p.floorHeaters, ...p.coolers]) duty.set(c.appliance.id, c.duty);
+  const share = new Map<string, Series>();
+  const electricW = new Map<string, Series>();
+  if (!powered) for (const tier of ["first", "limited"] as const) scale[tier].fill(0);
+  for (const { appliance, tier, base, wishW } of plain) {
+    share.set(appliance.id, base.map((on, m) => on * scale[tier][m]));
+    electricW.set(appliance.id, wishW.map((w, m) => w * scale[tier][m]));
   }
-  return { tempC, floorTempC, duty, gains: new Map(plans.map((p) => [p.room.id, p.gains])) };
+  for (const { item, standby, pump } of controlled) {
+    share.set(item.appliance.id, item.duty);
+    electricW.set(
+      item.appliance.id,
+      item.duty.map((on, m) => on * item.electricW + (item.appliance.standbyW + (pump?.[m] ?? 0)) * scale[standby][m]),
+    );
+  }
+  const lists = <K,>(map: Map<K, Series>) => new Map([...map].map(([key, series]) => [key, list(series)]));
+  return {
+    tempC: lists(tempC),
+    floorTempC: lists(floorTempC),
+    waterC: new Map(pools.map((p) => [p.heater.appliance.id, list(p.record)])),
+    gains: new Map(
+      plans.map(({ room, gains: g }) => [
+        room.id,
+        { heatersW: list(g.heatersW), appliancesW: list(g.appliancesW), peopleW: list(g.peopleW), sunW: list(g.sunW), poolW: list(g.poolW) },
+      ]),
+    ),
+    share: lists(share),
+    electricW: lists(electricW),
+    solarW: list(solarW),
+    solarUnusedW: list(solarUnusedW),
+    gridW: list(gridW),
+    batteryKWh: list(batteryKWh),
+    solarOnlyW: list(solarOnlyW),
+    shortMinutes: short.reduce((sum, s) => sum + s, 0),
+  };
 }
 
-/** Decides the heat put into the room (and its warm floor) for the next step. */
-function controlRoom(
+function emptyPlan(room: Room, house: House, net: ThermalNetwork, options: HouseDayOptions): RoomPlan {
+  const node = net.roomNode.get(room.id)!;
+  const floor = net.floorNode.get(room.id);
+  const sun =
+    options.sunInRooms && options.light
+      ? sunOnRoom(room, house.topFaces, options.light, net.solidLoss.get(room.id)!, net.flatRoofLoss.get(room.id)!)
+      : undefined;
+  return {
+    room,
+    node,
+    floor,
+    floorToRoom: net.nodes[node].links.find((l) => l.node === floor)?.conductance ?? 0,
+    gains: {
+      heatersW: zeros(),
+      appliancesW: zeros(),
+      peopleW: options.people ? Float64Array.from(peopleHeatW(room)) : zeros(),
+      sunW: zeros(),
+      poolW: zeros(),
+    },
+    sun: sun && { openW: Float64Array.from(sun.openW), closedW: Float64Array.from(sun.closedW), shellW: Float64Array.from(sun.shellW) },
+    scaled: false,
+    plainRoom: perTier(zeros),
+    plainFloor: perTier(zeros),
+    waste: perTier(zeros),
+    heaters: { limited: [], free: [] },
+    floorHeaters: { limited: [], free: [] },
+    coolers: { limited: [], free: [] },
+    plainCoolers: [],
+    pools: [],
+  };
+}
+
+/**
+ * Heat the thermostats of a room have to give in this step (negative = take out).
+ * Also writes the heat that comes anyway into heatW and the record of the day.
+ */
+function roomNeeds(
   p: RoomPlan,
   capacity: Float64Array,
   temps: Float64Array,
   flows: Float64Array,
   heatW: Float64Array,
   outsideC: number,
+  groundC: number,
   minute: number,
   seconds: number,
   weight: number,
-): void {
-  const roomCapacity = capacity[p.node];
+  firstScale: number,
+  limitedScale: number,
+): { room: number; floor: number } {
   const t = temps[p.node];
   const missing = p.room.targetTempC - t;
   let sun = 0;
@@ -213,33 +501,46 @@ function controlRoom(
     sun = p.sun.shellW[minute] + (1 - closed) * p.sun.openW[minute] + closed * p.sun.closedW[minute];
     p.gains.sunW[minute] += sun * weight;
   }
-  const given = p.fixedRoomW[minute] + sun;
+  let plainRoom = p.plainRoom.free[minute];
+  let plainFloor = p.plainFloor.free[minute];
+  let waste = p.waste.free[minute];
+  if (p.scaled) {
+    plainRoom += p.plainRoom.first[minute] * firstScale + p.plainRoom.limited[minute] * limitedScale;
+    plainFloor += p.plainFloor.first[minute] * firstScale + p.plainFloor.limited[minute] * limitedScale;
+    waste += p.waste.first[minute] * firstScale + p.waste.limited[minute] * limitedScale;
+  }
+  let pool = 0;
+  for (const x of p.pools) {
+    pool += poolFlows(x.pool, x.waterC, t, groundC, isCovered(x, minute), false, 0).toAir;
+  }
+  p.gains.appliancesW[minute] += waste * weight;
+  p.gains.heatersW[minute] += (plainRoom + plainFloor) * weight;
+  p.gains.poolW[minute] += pool * weight;
+
+  const given = p.gains.peopleW[minute] + sun + plainRoom + waste + pool;
+  heatW[p.node] = given;
   const flow = flows[p.node] + given;
-  let fromHeaters = p.plainHeatW[minute];
-
+  let floor = 0;
   if (p.floor !== undefined) {
+    heatW[p.floor] = plainFloor;
     const floorT = temps[p.floor];
-    const toRoom = p.floorToRoom;
     // Heat the floor has to give the room, and how warm it must be for that.
-    const withoutFloor = flow - toRoom * (floorT - t);
-    const wanted = (roomCapacity * missing) / FLOOR_RESPONSE_SECONDS - withoutFloor;
-    const floorTarget = Math.min(p.room.targetTempC + MAX_FLOOR_ABOVE_ROOM_C, t + Math.max(0, wanted) / toRoom);
-    const floorFlow = flows[p.floor] + p.fixedFloorW[minute];
-    const needed = wanted > 0 ? (capacity[p.floor] * (floorTarget - floorT)) / seconds - floorFlow : 0;
-    const heat = run(p.floorHeaters, needed, minute, weight);
-    heatW[p.floor] = p.fixedFloorW[minute] + heat;
-    fromHeaters += heat;
+    const withoutFloor = flow - p.floorToRoom * (floorT - t);
+    const wanted = (capacity[p.node] * missing) / FLOOR_RESPONSE_SECONDS - withoutFloor;
+    const floorTarget = Math.min(p.room.targetTempC + MAX_FLOOR_ABOVE_ROOM_C, t + Math.max(0, wanted) / p.floorToRoom);
+    if (wanted > 0) floor = (capacity[p.floor] * (floorTarget - floorT)) / seconds - flows[p.floor] - plainFloor;
   }
-
   // Heat that brings the room exactly to the wanted temperature in this step.
-  const needed = (roomCapacity * missing) / seconds - flow;
-  let heat = run(p.heaters, needed, minute, weight);
-  if (needed < 0) {
-    const cooled = run(p.coolers, -needed, minute, weight);
-    heat -= cooled + run(p.plainCoolers, -needed - cooled, minute, 0);
-  }
-  heatW[p.node] = given + heat;
-  p.gains.heatersW[minute] += (fromHeaters + heat) * weight;
+  return { room: (capacity[p.node] * missing) / seconds - flow, floor };
+}
+
+const isCovered = (p: PoolPlan, minute: number) => p.pool.cover && p.swimming[minute] === 0;
+
+/** Heat that brings the water exactly to the wanted temperature in this step. */
+function poolNeed(p: PoolPlan, temps: Float64Array, outsideC: number, groundC: number, sunWm2: number, minute: number, seconds: number): number {
+  const airC = p.room ? temps[p.room.node] : outsideC;
+  const f = poolFlows(p.pool, p.waterC, airC, groundC, isCovered(p, minute), !p.room, sunWm2);
+  return (p.capacity * (p.pool.waterC - p.waterC)) / seconds + f.toAir + f.evaporation + f.toGround - f.sun;
 }
 
 /** Heat needed to hold every room at its wanted temperature at a given outdoor temperature, by room id. */
@@ -256,12 +557,12 @@ export function heatDemandW(house: House, outsideC: number, groundC: number): Ma
 }
 
 /** Heat all heating appliances of a room can give together, ignoring their schedules. */
-export function availableHeatW(room: Room): number {
+export function availableHeatW(room: Room, works: (a: Appliance) => boolean = () => true): number {
   let air = 0;
   let floor = 0;
   let floorLimited = true;
   for (const a of room.appliances) {
-    if (!isClimateAppliance(a.type) || isCooling(a)) continue;
+    if (!isClimateAppliance(a.type) || isCooling(a) || !works(a)) continue;
     const watts = a.powerW * heatPerWatt(a);
     if (a.type === "floor_heating") {
       floor += watts;
@@ -275,8 +576,8 @@ export function availableHeatW(room: Room): number {
 }
 
 /** Heat the air conditioners of a room can take out together, ignoring their schedules. */
-export const availableCoolW = (room: Room): number =>
-  room.appliances.filter(isCooling).reduce((sum, a) => sum - a.powerW * heatPerWatt(a), 0);
+export const availableCoolW = (room: Room, works: (a: Appliance) => boolean = () => true): number =>
+  room.appliances.filter((a) => isCooling(a) && works(a)).reduce((sum, a) => sum - a.powerW * heatPerWatt(a), 0);
 
 export interface CoolingOptions {
   outsideC: number;
@@ -311,7 +612,7 @@ export function simulateCooling(house: House, { outsideC, groundC, hours }: Cool
 
 /** One line of the heat balance of a room: positive = heat comes in, negative = heat goes out. */
 export interface BalanceItem {
-  part: "heaters" | "sun" | "people" | "appliances" | LossPart | "neighbours";
+  part: "heaters" | "sun" | "people" | "appliances" | "pool" | LossPart | "neighbours";
   watts: number;
 }
 
@@ -344,6 +645,7 @@ export function heatBalance(house: House, result: DayResult, groundC: number, ro
     { part: "sun", watts: heat.gains.sunW[minute] },
     { part: "people", watts: heat.gains.peopleW[minute] },
     { part: "appliances", watts: heat.gains.appliancesW[minute] },
+    { part: "pool", watts: heat.gains.poolW[minute] },
     ...LOSS_PARTS.map((part): BalanceItem => ({ part, watts: outside.get(part) ?? 0 })),
     { part: "neighbours", watts: neighbours },
   ];

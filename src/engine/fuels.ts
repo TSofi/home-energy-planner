@@ -1,4 +1,5 @@
-import type { Appliance, ApplianceType, HeatSource, HeatSourceKind } from "./types";
+import { isFurniture } from "./applianceHeat";
+import type { Appliance, ApplianceSource, ApplianceType, House, HeatSource, HeatSourceKind } from "./types";
 
 /** How a fuel is sold: name of the unit and the energy in one unit. */
 export interface FuelUnit {
@@ -12,6 +13,10 @@ export const FUEL_UNITS: Record<HeatSourceKind, readonly FuelUnit[]> = {
     { unit: "m³", kWh: 10 },
     { unit: "kWh", kWh: 1 },
   ],
+  bottled_gas: [
+    { unit: "kg", kWh: 12.8 },
+    { unit: "kWh", kWh: 1 },
+  ],
   oil: [
     { unit: "litre", kWh: 10 },
     { unit: "kWh", kWh: 1 },
@@ -22,6 +27,7 @@ export const FUEL_UNITS: Record<HeatSourceKind, readonly FuelUnit[]> = {
   ],
   wood: [
     { unit: "stacked m³", kWh: 1700 },
+    { unit: "kg", kWh: 4.1 },
     { unit: "kWh", kWh: 1 },
   ],
   district: [
@@ -33,21 +39,49 @@ export const FUEL_UNITS: Record<HeatSourceKind, readonly FuelUnit[]> = {
 
 export const unitKWh = (source: HeatSource): number => FUEL_UNITS[source.kind].find((u) => u.unit === source.unit)?.kWh ?? 1;
 
-/** Appliances that can run on a heat source of the house instead of electricity. */
-export const SOURCE_TYPES: readonly ApplianceType[] = ["heater", "garage_heater", "floor_heating", "wood_stove", "boiler"];
+const CENTRAL: readonly HeatSourceKind[] = ["gas", "bottled_gas", "oil", "pellets", "wood", "district", "heat_pump"];
 
-export const canUseSource = (type: ApplianceType): boolean => SOURCE_TYPES.includes(type);
+/** What each type can run on besides the electricity of the house. "solar" = only the solar panels. */
+const SOURCES_BY_TYPE: Partial<Record<ApplianceType, readonly ApplianceSource[]>> = {
+  heater: ["solar", ...CENTRAL],
+  floor_heating: ["solar", ...CENTRAL],
+  garage_heater: ["solar", ...CENTRAL],
+  boiler: ["solar", ...CENTRAL],
+  pool: ["solar", ...CENTRAL],
+  ac: ["solar"],
+  wood_stove: ["wood", "pellets"],
+  gas_heater: ["bottled_gas", "gas"],
+};
 
-/** The heat source an appliance runs on, or undefined for plain electricity. */
+export const sourcesFor = (type: ApplianceType): readonly ApplianceSource[] => SOURCES_BY_TYPE[type] ?? [];
+
+/** Stoves and gas heaters burn something; they have no electric version. */
+export const burnsFuelOnly = (type: ApplianceType): boolean => type === "wood_stove" || type === "gas_heater";
+
+export const hasElectricity = (house: Pick<House, "electricity">): boolean => house.electricity.grid || house.electricity.solar !== null;
+
+/** The heat source of the house an appliance runs on, or undefined for electricity. */
 export function sourceOf(appliance: Appliance, sources: readonly HeatSource[]): HeatSource | undefined {
-  return canUseSource(appliance.type) ? sources.find((s) => s.kind === appliance.source) : undefined;
+  return sourcesFor(appliance.type).includes(appliance.source!) ? sources.find((s) => s.kind === appliance.source) : undefined;
 }
+
+/** A stove without its fuel: it stays cold. */
+export const missesFuel = (a: Appliance, sources: readonly HeatSource[]): boolean => burnsFuelOnly(a.type) && !sourceOf(a, sources);
+
+/** True when the appliance uses only what the solar panels (and their battery) give. */
+export const solarOnly = (a: Appliance): boolean => a.source === "solar" && sourcesFor(a.type).includes("solar");
 
 /** Electricity and fuel used per watt of the appliance's powerW. */
 export function energyPerWatt(source: HeatSource | undefined): { electric: number; fuel: number } {
   if (!source) return { electric: 1, fuel: 0 };
   if (source.kind === "heat_pump") return { electric: 1 / source.efficiency, fuel: 0 };
   return { electric: 0, fuel: 1 / source.efficiency };
+}
+
+/** True when the appliance cannot work without electricity. */
+export function needsElectricity(appliance: Appliance, sources: readonly HeatSource[]): boolean {
+  if (isFurniture(appliance.type) || burnsFuelOnly(appliance.type)) return false;
+  return energyPerWatt(sourceOf(appliance, sources)).electric > 0 && (appliance.powerW > 0 || appliance.standbyW > 0);
 }
 
 export const fuelCost = (kWh: number, source: HeatSource): number => (kWh / unitKWh(source)) * source.pricePerUnit;

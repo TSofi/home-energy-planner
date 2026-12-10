@@ -1,14 +1,20 @@
-import { isClimateAppliance, wallLengthM, windowsOverlap, type Appliance, type Room, type RoomWindow, type SunPosition } from "../engine";
+import {
+  footprint,
+  insidePolygon,
+  roomSurfaces,
+  type Point2,
+  type Point3,
+  type Room,
+  type RoomWindow,
+  type SunPosition,
+  type Surface,
+} from "../engine";
 
 /**
- * Geometry of the 3D room view. Room coordinates in metres: x along the top wall
- * (0 = left), y from the top wall (0) to the bottom wall, z up from the floor.
- * The picture is a parallel projection: no perspective, so lengths can be
- * dragged with the mouse and turned back into centimetres exactly.
+ * Geometry of the 3D room view. The picture is a parallel projection: no
+ * perspective, so lengths can be dragged with the mouse and turned back into
+ * centimetres exactly. Room coordinates are those of engine/geometry.ts.
  */
-
-export type Point3 = [x: number, y: number, z: number];
-export type Point2 = [x: number, y: number];
 
 export const SCENE = { width: 900, height: 560 };
 
@@ -29,6 +35,8 @@ export interface View extends Frame {
 const PITCH = (32 * Math.PI) / 180;
 const SIN = Math.sin(PITCH);
 const COS = Math.cos(PITCH);
+/** Picture height of something one metre tall, in units of view.scale. */
+export const UPRIGHT = COS;
 
 /** Fits the room into the picture, whatever way it is turned. */
 export function frameFor(room: Pick<Room, "lengthM" | "widthM" | "ceilingHeightM">): Frame {
@@ -42,6 +50,9 @@ function turn(view: Pick<View, "yaw">, x: number, y: number): Point2 {
   return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
 }
 
+/** How near a direction or place is to the viewer; larger = nearer. */
+export const depth = (view: Pick<View, "yaw">, x: number, y: number): number => turn(view, x, y)[1];
+
 /** Picture position of a direction (a difference of two points). */
 export function projectVector(view: View, [x, y, z]: Point3): Point2 {
   const [tx, ty] = turn(view, x, y);
@@ -54,29 +65,37 @@ export function project(view: View, room: Pick<Room, "lengthM" | "widthM">, [x, 
   return [SCENE.width / 2 + px, SCENE.height / 2 + 20 + (view.heightM * COS * view.scale) / 2 + py];
 }
 
-/** Point on a wall: `u` metres from its left corner as seen from inside, `z` metres up. */
-export function onWallPoint(room: Pick<Room, "lengthM" | "widthM">, wall: number, u: number, z: number): Point3 {
-  const { lengthM: l, widthM: w } = room;
-  return ([[u, 0, z], [l, u, z], [l - u, w, z], [0, w - u, z]] as Point3[])[wall];
+/** True when we look at the inside of the surface at `u`; otherwise it is in front of the room and drawn see-through. */
+export function isBack(view: Pick<View, "yaw">, s: Surface, u = s.lengthM / 2): boolean {
+  const tilt = (s.tiltDeg * Math.PI) / 180;
+  return depth(view, ...s.inward(u)) * Math.sin(tilt) * COS - Math.cos(tilt) * SIN > 1e-9;
 }
 
-/** Direction of growing `u` on a wall. */
-const ALONG: Point3[] = [[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]];
-/** Direction from a wall into the room. */
-const INWARD: Point2[] = [[0, 1], [-1, 0], [0, -1], [1, 0]];
+/** The rotation that shows a surface at the back, slightly from the side. */
+export const yawFacing = (s: Surface): number => ((((-s.facing(s.lengthM / 2) + 20) % 360) + 540) % 360) - 180;
 
-/** True when we see the inside of this wall; the others are in front of the room and drawn see-through. */
-export const isBackWall = (view: Pick<View, "yaw">, wall: number): boolean => turn(view, ...INWARD[wall])[1] > 1e-9;
+const minus = (a: Point3, b: Point3): Point3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
-/** The rotation that shows a wall at the back, slightly from the side. */
-export const yawFacing = (wall: number): number => ((((-wall * 90 + 20) % 360) + 540) % 360) - 180;
+/** Solves the mouse movement (dx, dy) as a * first + b * second. Null when both point the same way. */
+function solve([ax, ay]: Point2, [bx, by]: Point2, dx: number, dy: number, smallest: number): [number, number] | null {
+  const det = ax * by - ay * bx;
+  if (Math.abs(det) < smallest) return null;
+  return [(dx * by - dy * bx) / det, (ax * dy - ay * dx) / det];
+}
 
-/** Turns a mouse movement in the picture into metres along and up a wall. Null when the wall is seen edge-on. */
-export function dragOnWall(view: View, wall: number, dx: number, dy: number): { u: number; z: number } | null {
-  const [ax, ay] = projectVector(view, ALONG[wall]);
-  if (Math.abs(ax) < view.scale * 0.12) return null;
-  const u = dx / ax;
-  return { u, z: (u * ay - dy) / (COS * view.scale) };
+/** Turns a mouse movement into metres along and up a surface, near position `u`. Null when it is seen edge-on. */
+export function dragOnSurface(view: View, s: Surface, u: number, dx: number, dy: number): { u: number; v: number } | null {
+  const at = Math.max(0, Math.min(s.lengthM - 0.01, u));
+  const base = s.point(at, 0);
+  const along = minus(s.point(at + 0.01, 0), base).map((x) => x * 100) as Point3;
+  const up = minus(s.point(at, 0.01), base).map((x) => x * 100) as Point3;
+  const result = solve(projectVector(view, along), projectVector(view, up), dx, dy, view.scale * view.scale * 0.1);
+  return result && { u: result[0], v: result[1] };
+}
+
+/** Turns a mouse movement into metres on the floor (or any level above it). */
+export function dragOnFloor(view: View, dx: number, dy: number): Point2 {
+  return solve(projectVector(view, [1, 0, 0]), projectVector(view, [0, 1, 0]), dx, dy, 0)!;
 }
 
 /** Metres moved along a room axis for a mouse movement in the picture. */
@@ -92,30 +111,39 @@ export function sunDirection(sun: SunPosition, topAzimuth: number): Point3 {
   return [Math.sin(relative) * Math.cos(height), -Math.cos(relative) * Math.cos(height), Math.sin(height)];
 }
 
+/** Outline of something on a surface; follows the curve of an oval room. */
+export function outlineOn(s: Surface, u: number, v: number, w: number, h: number): Point3[] {
+  const steps = s.parts.length > 1 ? 6 : 1;
+  const along = Array.from({ length: steps + 1 }, (_, i) => u + (w * i) / steps);
+  return [...along.map((x) => s.point(x, v)), ...along.reverse().map((x) => s.point(x, v + h))];
+}
+
 /** The sunlit spot a window throws on the floor (corner points), or null when there is none. */
-export function sunPatch(room: Room, wall: number, window: RoomWindow, sun: Point3): Point2[] | null {
-  const [ix, iy] = INWARD[wall];
-  if (sun[2] <= 0.01 || sun[0] * ix + sun[1] * iy >= 0) return null;
-  const left = window.fromLeftCm / 100;
-  const right = left + window.widthCm / 100;
-  const low = window.sillCm / 100;
-  const high = low + window.heightCm / 100;
-  const spot = ([[left, low], [right, low], [right, high], [left, high]] as Point2[]).map(([u, z]): Point2 => {
-    const [x, y] = onWallPoint(room, wall, u, z);
-    return [x - (sun[0] * z) / sun[2], y - (sun[1] * z) / sun[2]];
-  });
-  const clipped = clipToRoom(spot, room.lengthM, room.widthM);
+export function sunPatch(room: Room, s: Surface, window: RoomWindow, sun: Point3): Point2[] | null {
+  const middle = (window.fromLeftCm + window.widthCm / 2) / 100;
+  const [ix, iy] = s.inward(middle);
+  const tilt = (s.tiltDeg * Math.PI) / 180;
+  // The light has to come from outside, through the glass.
+  const through = -(sun[0] * ix + sun[1] * iy) * Math.sin(tilt) + sun[2] * Math.cos(tilt);
+  if (sun[2] <= 0.01 || through <= 0) return null;
+  const spot = outlineOn(s, window.fromLeftCm / 100, window.sillCm / 100, window.widthCm / 100, window.heightCm / 100).map(
+    ([x, y, z]): Point2 => [x - (sun[0] * z) / sun[2], y - (sun[1] * z) / sun[2]],
+  );
+  const clipped = clip(spot, room);
   return clipped.length >= 3 ? clipped : null;
 }
 
-/** Cuts a convex shape to the floor (Sutherland-Hodgman). */
-function clipToRoom(shape: Point2[], lengthM: number, widthM: number): Point2[] {
-  const edges: ((p: Point2) => number)[] = [(p) => p[0], (p) => lengthM - p[0], (p) => p[1], (p) => widthM - p[1]];
+/** Cuts a shape to the floor of the room (for an L-shaped room only to its outer rectangle; the rest is masked in the picture). */
+function clip(shape: Point2[], room: Room): Point2[] {
+  const outline: Point2[] =
+    room.shape.kind === "oval" ? footprint(room) : [[0, 0], [room.lengthM, 0], [room.lengthM, room.widthM], [0, room.widthM]];
   let points = shape;
-  for (const inside of edges) {
+  outline.forEach(([ax, ay], i) => {
+    const [bx, by] = outline[(i + 1) % outline.length];
+    const inside = ([x, y]: Point2) => (bx - ax) * (y - ay) - (by - ay) * (x - ax);
     const next: Point2[] = [];
-    points.forEach((b, i) => {
-      const a = points[(i + points.length - 1) % points.length];
+    points.forEach((b, k) => {
+      const a = points[(k + points.length - 1) % points.length];
       const [da, db] = [inside(a), inside(b)];
       if (da >= 0 !== db >= 0) {
         const t = da / (da - db);
@@ -124,49 +152,16 @@ function clipToRoom(shape: Point2[], lengthM: number, widthM: number): Point2[] 
       if (db >= 0) next.push(b);
     });
     points = next;
-  }
+  });
   return points;
 }
 
-/** Where a heating appliance is drawn, in metres on a wall. The app does not know the real place. */
-export interface PlacedAppliance {
-  appliance: Appliance;
-  wall: number;
-  u: number;
-  z: number;
-  w: number;
-  h: number;
-}
-
-/** Places the heating appliances on the walls: radiators under windows, nothing over a window or another one. */
-export function placeAppliances(room: Room): PlacedAppliance[] {
-  const placed: PlacedAppliance[] = [];
-  const order = [0, 1, 2, 3].sort((a, b) => Number(room.walls[a].outside) - Number(room.walls[b].outside));
-  const blocked = (wall: number, u: number, z: number, w: number, h: number) => {
-    const box = { fromLeftCm: u * 100, sillCm: z * 100, widthCm: w * 100, heightCm: h * 100 } as RoomWindow;
-    const others = placed
-      .filter((p) => p.wall === wall)
-      .map((p) => ({ fromLeftCm: p.u * 100 - 15, sillCm: p.z * 100, widthCm: p.w * 100 + 30, heightCm: p.h * 100 }) as RoomWindow);
-    return [...room.walls[wall].windows, ...others].some((o) => windowsOverlap(box, o));
-  };
-
-  for (const appliance of room.appliances) {
-    if (!isClimateAppliance(appliance.type) || appliance.type === "floor_heating") continue;
-    const top = room.ceilingHeightM;
-    const [w, h, z] = {
-      ac: [0.9, 0.3, top - 0.4],
-      garage_heater: [0.6, 0.4, top - 0.6],
-      wood_stove: [0.6, 1, 0],
-    }[appliance.type as string] ?? [0.9, 0.6, 0.12];
-    const spots: [number, number][] = [];
-    if (appliance.type === "heater") {
-      room.walls.forEach((wall, i) => wall.windows.forEach((win) => spots.push([i, (win.fromLeftCm + win.widthCm / 2) / 100 - w / 2])));
-    }
-    for (const wall of order) for (let u = 0.3; u + w <= wallLengthM(room, wall) - 0.1; u += 0.1) spots.push([wall, u]);
-    const spot = spots.find(([wall, u]) => u >= 0 && u + w <= wallLengthM(room, wall) && !blocked(wall, u, Math.max(0, z), w, h));
-    if (spot) placed.push({ appliance, wall: spot[0], u: spot[1], z: Math.max(0, z), w, h });
-  }
-  return placed;
+/** Height of the ceiling or the sloped roof above a point of the floor. */
+export function ceilingAt(room: Room, x: number, y: number): number {
+  const roof = roomSurfaces(room).filter((s) => s.kind === "roof");
+  if (roof.length === 0 || !insidePolygon([x, y], footprint(room))) return room.ceilingHeightM;
+  const low = roof[0].point(0, 0)[2];
+  return low + (room.ceilingHeightM - low) * (1 - Math.abs((2 * y) / room.widthM - 1));
 }
 
 const COLORS: [number, number[]][] = [

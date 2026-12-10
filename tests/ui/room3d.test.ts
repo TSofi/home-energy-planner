@@ -1,96 +1,77 @@
 import { describe, expect, it } from "vitest";
-import { sunPosition, wallAzimuth, wallLengthM, windowsOverlap } from "../../src/engine";
+import { boxesOverlap, doorBox, footprint, polygonArea, reshape, roomSurfaces, sunPosition, type Point2, type Room } from "../../src/engine";
 import { exampleProject } from "../../src/domain/exampleHouse";
+import { CATALOG } from "../../src/domain/catalog";
+import { newAppliance, newRoom } from "../../src/domain/factories";
+import { corners, insideRoom, movedTo, placeObjects, shapesOverlap } from "../../src/ui/placement";
 import {
   SCENE,
   dragAlong,
-  dragOnWall,
+  dragOnFloor,
+  dragOnSurface,
   frameFor,
-  isBackWall,
-  onWallPoint,
-  placeAppliances,
+  isBack,
   project,
   sunDirection,
   sunPatch,
   temperatureColor,
   yawFacing,
-  type Point2,
 } from "../../src/ui/room3d";
-import { squareRoom } from "../engine/helpers";
 
-const room = { ...squareRoom({ outsideWalls: 4 }), lengthM: 5, widthM: 3, ceilingHeightM: 2.5 };
-const view = (yaw: number) => ({ ...frameFor(room), yaw });
+const base: Room = { ...newRoom(), lengthM: 5, widthM: 3, ceilingHeightM: 2.5 };
+const SHAPES: Record<string, Room> = {
+  rectangle: base,
+  "L-shape": reshape(base, { shape: { kind: "L", corner: 1, cutLengthM: 2, cutWidthM: 1.2 } }),
+  oval: reshape(base, { shape: { kind: "oval" } }),
+  attic: reshape(base, { roof: { lowWallM: 1 } }),
+};
+const view = (yaw: number) => ({ ...frameFor(base), yaw });
 const minus = (a: Point2, b: Point2): Point2 => [a[0] - b[0], a[1] - b[1]];
 
-describe("3D room view", () => {
+describe.each(Object.entries(SHAPES))("3D room view: %s", (_, room) => {
+  const surfaces = roomSurfaces(room);
+
   it("keeps the whole room inside the picture from every side", () => {
     for (let yaw = -180; yaw < 180; yaw += 15) {
-      for (const x of [0, 5]) for (const y of [0, 3]) for (const z of [0, 2.5]) {
-        const [px, py] = project(view(yaw), room, [x, y, z]);
-        expect(px).toBeGreaterThan(20);
-        expect(px).toBeLessThan(SCENE.width - 20);
-        expect(py).toBeGreaterThan(20);
-        expect(py).toBeLessThan(SCENE.height - 10);
+      for (const s of surfaces) {
+        for (const u of [0, s.lengthM / 2, s.lengthM]) {
+          for (const v of [0, s.topAt(u)]) {
+            const [px, py] = project(view(yaw), room, s.point(u, v));
+            expect(px).toBeGreaterThan(20);
+            expect(px).toBeLessThan(SCENE.width - 20);
+            expect(py).toBeGreaterThan(20);
+            expect(py).toBeLessThan(SCENE.height - 10);
+          }
+        }
       }
     }
   });
 
-  it("shows one or two walls from inside, and the chosen one is at the back with its left side on the left", () => {
-    for (let yaw = -180; yaw < 180; yaw += 7) {
-      const back = [0, 1, 2, 3].filter((w) => isBackWall({ yaw }, w)).length;
-      expect(back === 1 || back === 2).toBe(true);
-    }
-    for (const wall of [0, 1, 2, 3]) {
-      const v = view(yawFacing(wall));
-      expect(isBackWall(v, wall)).toBe(true);
-      expect(project(v, room, onWallPoint(room, wall, 1, 1))[0]).toBeGreaterThan(project(v, room, onWallPoint(room, wall, 0, 1))[0]);
+  it("a chosen wall is shown from inside, with its left side on the left", () => {
+    for (const s of surfaces) {
+      const v = view(yawFacing(s));
+      expect(isBack(v, s)).toBe(true);
+      expect(project(v, room, s.point(s.lengthM * 0.7, 0.5))[0]).toBeGreaterThan(project(v, room, s.point(s.lengthM * 0.3, 0.5))[0]);
     }
   });
 
-  it("dragging is the exact inverse of drawing", () => {
-    for (const yaw of [-140, -35, 20, 35, 100]) {
-      const v = view(yaw);
-      for (const wall of [0, 1, 2, 3]) {
-        const [dx, dy] = minus(project(v, room, onWallPoint(room, wall, 1.7, 1.4)), project(v, room, onWallPoint(room, wall, 0.5, 0.8)));
-        const moved = dragOnWall(v, wall, dx, dy)!;
-        expect(moved.u).toBeCloseTo(1.2, 8);
-        expect(moved.z).toBeCloseTo(0.6, 8);
-      }
-      const [dx, dy] = minus(project(v, room, [4, 1, 0]), project(v, room, [3.5, 1, 0]));
-      expect(dragAlong(v, [1, 0, 0], dx, dy)).toBeCloseTo(0.5, 8);
+  it("dragging on a surface is the inverse of drawing", () => {
+    for (const s of surfaces) {
+      const v = view(yawFacing(s));
+      const u = s.lengthM / 2;
+      const [du, dv] = [0.002, 0.3];
+      const [dx, dy] = minus(project(v, room, s.point(u + du, 0.2 + dv)), project(v, room, s.point(u, 0.2)));
+      const moved = dragOnSurface(v, s, u, dx, dy)!;
+      expect(moved.u).toBeCloseTo(du, 6);
+      expect(moved.v).toBeCloseTo(dv, 6);
     }
   });
 
-  it("a wall seen edge-on cannot be dragged on", () => {
-    expect(dragOnWall(view(0), 1, 10, 10)).toBeNull();
-  });
-});
-
-describe("sunlit spot on the floor", () => {
-  const window = { id: "w", widthCm: 100, heightCm: 100, fromLeftCm: 200, sillCm: 100, glass: "double" as const, shade: "none" as const };
-  const noon = sunDirection(sunPosition("summer", 13 * 60), wallAzimuth("N", 0));
-
-  it("the summer noon sun (60° high) lights the floor behind a south window", () => {
-    const spot = sunPatch(room, 2, window, noon)!;
-    // The light falls height / tan(60°) into the room.
-    const distances = spot.map(([, y]) => room.widthM - y);
-    expect(Math.min(...distances)).toBeCloseTo(1 / Math.tan(Math.PI / 3), 6);
-    expect(Math.max(...distances)).toBeCloseTo(2 / Math.tan(Math.PI / 3), 6);
-    expect(Math.max(...spot.map(([x]) => x)) - Math.min(...spot.map(([x]) => x))).toBeCloseTo(1, 6);
-  });
-
-  it("there is none at a north window, at night, or when all light lands on a wall", () => {
-    expect(sunPatch(room, 0, window, noon)).toBeNull();
-    expect(sunPatch(room, 2, window, sunDirection(sunPosition("summer", 60), 0))).toBeNull();
-    const low = sunDirection({ elevation: 5, azimuth: 180 }, 0);
-    expect(sunPatch(room, 2, window, low)).toBeNull();
-  });
-
-  it("never leaves the floor", () => {
-    for (let minute = 0; minute < 1440; minute += 20) {
-      const sun = sunDirection(sunPosition("winter", minute), 45);
-      for (const wall of [0, 1, 2, 3]) {
-        for (const [x, y] of sunPatch(room, wall, window, sun) ?? []) {
+  it("the sunlit spot never leaves the floor", () => {
+    const window = { id: "w", widthCm: 60, heightCm: 60, fromLeftCm: 20, sillCm: 20, glass: "double" as const, shade: "none" as const };
+    for (let minute = 0; minute < 1440; minute += 30) {
+      for (const s of surfaces) {
+        for (const [x, y] of sunPatch(room, s, window, sunDirection(sunPosition("winter", minute), 45)) ?? []) {
           expect(x).toBeGreaterThanOrEqual(-1e-9);
           expect(x).toBeLessThanOrEqual(room.lengthM + 1e-9);
           expect(y).toBeGreaterThanOrEqual(-1e-9);
@@ -99,25 +80,97 @@ describe("sunlit spot on the floor", () => {
       }
     }
   });
+
+  it("typical furniture stands inside the room, apart from each other and from doors", () => {
+    const types = ["heater", "heater", "fridge", "stove", "table", "kettle", "lighting", "tv"] as const;
+    const filled = { ...room, appliances: types.map((t) => newAppliance(t)) };
+    const placed = placeObjects(filled);
+    expect(placed).toHaveLength(types.length);
+    placed.forEach((a, i) => {
+      expect(insideRoom(filled, a)).toBe(true);
+      for (const b of placed.slice(i + 1)) {
+        const touching = a.z < b.z + b.h - 1e-6 && b.z < a.z + a.h - 1e-6 && shapesOverlap(corners(a), corners(b));
+        expect(touching).toBe(false);
+      }
+    });
+  });
 });
 
-describe("placing heating appliances", () => {
-  it("every one gets its own place on a wall, not over a window", () => {
-    const rooms = exampleProject().house.floors.flatMap((f) => f.rooms);
-    let count = 0;
-    for (const r of rooms) {
-      for (const p of placeAppliances(r)) {
-        count++;
-        expect(p.u).toBeGreaterThanOrEqual(0);
-        expect(p.u + p.w).toBeLessThanOrEqual(wallLengthM(r, p.wall) + 1e-9);
-        const box = { fromLeftCm: p.u * 100, sillCm: p.z * 100, widthCm: p.w * 100, heightCm: p.h * 100, id: "", glass: "double", shade: "none" } as const;
-        expect(r.walls[p.wall].windows.some((w) => windowsOverlap(box, w))).toBe(false);
-      }
+describe("dragging", () => {
+  it("along the floor and along an axis is exact", () => {
+    for (const yaw of [-140, -35, 20, 35, 100]) {
+      const v = view(yaw);
+      const [dx, dy] = minus(project(v, base, [4, 2.2, 0]), project(v, base, [3.5, 1, 0]));
+      const [mx, my] = dragOnFloor(v, dx, dy);
+      expect(mx).toBeCloseTo(0.5, 8);
+      expect(my).toBeCloseTo(1.2, 8);
+      const [ax, ay] = minus(project(v, base, [4, 1, 0]), project(v, base, [3.5, 1, 0]));
+      expect(dragAlong(v, [1, 0, 0], ax, ay)).toBeCloseTo(0.5, 8);
     }
-    expect(count).toBe(5); // all but the floor heating in the bathroom
   });
 
-  it("colours work for any temperature", () => {
+  it("a wall seen edge-on cannot be dragged on", () => {
+    expect(dragOnSurface(view(0), roomSurfaces(base)[1], 1, 10, 10)).toBeNull();
+  });
+
+  it("a radiator goes to the nearest wall, a table stays where it is put, nothing leaves the room", () => {
+    const room = { ...base, appliances: [newAppliance("heater"), newAppliance("table")] };
+    const [heater, table] = ["heater", "table"].map((t) => placeObjects(room).find((p) => p.appliance.type === t)!);
+    expect(movedTo(room, heater, 4.6, 1.5)).toMatchObject({ turnDeg: 90 });
+    expect(movedTo(room, heater, 2.5, 9)!.y).toBeLessThan(3);
+    expect(movedTo(room, table, 2, 1.4)).toMatchObject({ x: 2, y: 1.4 });
+    expect(movedTo(room, table, 9, 9)).toBeNull();
+  });
+});
+
+describe("sunlit spot on the floor", () => {
+  const window = { id: "w", widthCm: 100, heightCm: 100, fromLeftCm: 200, sillCm: 100, glass: "double" as const, shade: "none" as const };
+  const noon = sunDirection(sunPosition("summer", 13 * 60), 0);
+  const [north, , south] = roomSurfaces(base);
+
+  it("the summer noon sun (60° high) lights the floor behind a south window", () => {
+    const spot = sunPatch(base, south, window, noon)!;
+    const distances = spot.map(([, y]) => base.widthM - y);
+    expect(Math.min(...distances)).toBeCloseTo(1 / Math.tan(Math.PI / 3), 6);
+    expect(Math.max(...distances)).toBeCloseTo(2 / Math.tan(Math.PI / 3), 6);
+  });
+
+  it("there is none at a north window or at night, but a roof window can have one", () => {
+    expect(sunPatch(base, north, window, noon)).toBeNull();
+    expect(sunPatch(base, south, window, sunDirection(sunPosition("summer", 60), 0))).toBeNull();
+    const roof = roomSurfaces(SHAPES.attic).filter((s) => s.kind === "roof");
+    expect(sunPatch(SHAPES.attic, roof[1], { ...window, sillCm: 20 }, noon)).not.toBeNull();
+    // The low winter sun does not reach over the ridge to the north side.
+    expect(sunPatch(SHAPES.attic, roof[0], { ...window, sillCm: 20 }, sunDirection(sunPosition("winter", 12 * 60), 0))).toBeNull();
+  });
+});
+
+describe("objects", () => {
+  it("every object of the list can be placed, and radiators stay clear of windows and doors", () => {
+    const big = { ...newRoom(), lengthM: 12, widthM: 9 };
+    const room = { ...big, appliances: CATALOG.filter((i) => i.type !== "pool").map((i) => newAppliance(i.type)) };
+    expect(placeObjects(room)).toHaveLength(room.appliances.length - 1); // floor heating is the floor itself
+    for (const r of exampleProject().house.floors.flatMap((f) => f.rooms)) {
+      for (const p of placeObjects(r).filter((o) => o.appliance.type === "heater")) {
+        const s = roomSurfaces(r).find((x) => Math.abs(x.facing(0) - p.turnDeg) < 1)!;
+        const [wx, wy] = s.point(0, 0);
+        const u = Math.hypot(p.x - wx, p.y - wy);
+        const box = { fromLeftCm: (Math.sqrt(Math.max(0, u * u - 0.0081)) - p.w / 2) * 100, widthCm: p.w * 100, sillCm: p.z * 100, heightCm: p.h * 100 };
+        const wall = r.walls[s.index];
+        expect([...wall.windows, ...wall.doors.map(doorBox)].some((o) => boxesOverlap(o, box))).toBe(false);
+      }
+    }
+  });
+
+  it("two radiators and floor heating are all there", () => {
+    const room = { ...base, appliances: [newAppliance("heater"), newAppliance("heater"), newAppliance("heater"), newAppliance("floor_heating")] };
+    const placed = placeObjects(room);
+    expect(placed).toHaveLength(3);
+    expect(new Set(placed.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`)).size).toBe(3);
+  });
+
+  it("colours work for any temperature, and shapes have the area they should", () => {
     for (const t of [-30, 0, 13.2, 20, 21, 40, 70]) expect(temperatureColor(t)).toMatch(/^rgb\(\d+,\d+,\d+\)$/);
+    expect(polygonArea(footprint(SHAPES["L-shape"]))).toBeCloseTo(15 - 2 * 1.2, 10);
   });
 });

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { exampleProject } from "../domain/exampleHouse";
 import { newProject } from "../domain/factories";
+import { glampingSite } from "../domain/testData";
 import type { HouseRepository } from "../storage/HouseRepository";
 import { exportFileName, projectFromJson, projectToJson } from "../storage/jsonTransfer";
 import { AdminPanel, adminEnabled } from "./components/AdminPanel";
@@ -94,6 +95,9 @@ export function App({ repository }: { repository: HouseRepository }) {
             <div className="menu-items">
               <button type="button" onClick={() => replaceWith(exampleProject(), "the example house")}>
                 Load example house
+              </button>
+              <button type="button" onClick={() => replaceWith(glampingSite(), "the glamping example")}>
+                Load glamping example (no electricity)
               </button>
               <button type="button" onClick={() => replaceWith(newProject(), "an empty house")}>
                 Start an empty house

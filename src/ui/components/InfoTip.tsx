@@ -29,7 +29,12 @@ export function InfoTip({ term }: { term: Term }) {
       const target = e.target as Node;
       if (!button.current?.contains(target) && !box.current?.contains(target)) close();
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Only this box closes, not the window it is in.
+      e.preventDefault();
+      close();
+    };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey);
     window.addEventListener("scroll", close, true);
@@ -63,7 +68,8 @@ export function InfoTip({ term }: { term: Term }) {
               <p key={paragraph}>{paragraph}</p>
             ))}
           </div>,
-          document.body,
+          // An open window lies above the page, so the box has to be inside it.
+          button.current?.closest("dialog") ?? document.body,
         )}
     </>
   );

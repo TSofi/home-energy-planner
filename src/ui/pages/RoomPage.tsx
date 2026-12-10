@@ -1,42 +1,57 @@
-import { useDeferredValue, useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  COMPASS,
+  DOOR_KINDS,
   GLASS_TYPES,
   INSULATION_LEVELS,
   SHADE_TYPES,
-  WALL_INDEXES,
-  COMPASS,
+  boxesOverlap,
+  fitBox,
+  fitDoor,
   fitWindow,
   formatTime,
   heatBalance,
+  heatPerWatt,
+  isFurniture,
+  reshape,
   roomArea,
+  roomSurfaces,
   scheduleMask,
   simulateDay,
   sunDay,
   wallCompass,
-  wallLengthM,
-  windowsOverlap,
+  wallLengthCm,
+  freeHeightCm,
+  type Appliance,
   type BalanceItem,
-  type Compass,
-  type GlassType,
+  type Door,
+  type DoorKind,
+  type House,
   type InsulationLevel,
   type Project,
   type Room,
   type RoomWindow,
-  type ShadeType,
+  type Surface,
 } from "../../engine";
-import { newWindow } from "../../domain/defaults";
-import { HEIGHT_RANGE, PEOPLE_RANGE, ROOM_RANGE, WALL_RANGE } from "../../domain/validate";
+import { TYPE_LABELS } from "../../domain/catalog";
+import { newDoor, newWindow } from "../../domain/defaults";
+import { HEIGHT_RANGE, LOW_WALL_RANGE, PEOPLE_RANGE, ROOM_RANGE, WALL_RANGE } from "../../domain/validate";
+import { AddObjectButton } from "../components/AddObjectDialog";
 import { NumberField, TextField } from "../components/fields";
 import { comfortText } from "../components/HeatResults";
 import { InfoTip } from "../components/InfoTip";
 import { ModelOptionsBar } from "../components/ModelOptionsBar";
-import { RoomScene, type Selection } from "../components/RoomScene";
+import { HeatShareField, PoolFields, SourceField, WhenField } from "../components/ObjectFields";
+import { RoomScene, otherBoxes, type Selection } from "../components/RoomScene";
 import { ScheduleEditor } from "../components/ScheduleEditor";
+import { Select } from "../components/Select";
 import { TemperatureChart } from "../components/TemperatureChart";
 import { formatKWh, formatTemp, formatWatts } from "../format";
-import { COMPASS_LABELS, GLASS_LABELS, INSULATION_LABELS, INSULATION_NOTES, SHADE_LABELS, type Term } from "../glossary";
+import { COMPASS_LABELS, DOOR_LABELS, GLASS_LABELS, INSULATION_LABELS, INSULATION_NOTES, SHADE_LABELS } from "../glossary";
+import { movedTo, placeObjects } from "../placement";
 import { yawFacing } from "../room3d";
 import type { ProjectAction } from "../state/projectReducer";
+import { surfaceTitle } from "../surfaceNames";
 
 interface Props {
   project: Project;
@@ -81,16 +96,30 @@ export function RoomPage({ project, dispatch, roomId, onRoom }: Props) {
 }
 
 const DAY_SECONDS = 24;
+/** The calculation waits until the mouse rests this long, so dragging stays smooth. */
+const SETTLE_MS = 120;
+
+/** The value as it was when it last stayed the same for a moment. */
+function useSettled<T>(value: T): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return settled;
+}
 
 function RoomSimulation({ room, project, dispatch }: { room: Room; project: Project; dispatch: Props["dispatch"] }) {
+  const surfaces = roomSurfaces(room);
+  const { topFaces } = project.house;
   const [selection, setSelection] = useState<Selection>({ kind: "room" });
-  const [yaw, setYaw] = useState(() => yawFacing(Math.max(0, room.walls.findIndex((w) => w.windows.length > 0))) + 15);
-  const [minute, setMinute] = useState(14 * 60);
+  const [yaw, setYaw] = useState(() => yawFacing(surfaces[Math.max(0, room.walls.findIndex((w) => w.windows.length > 0))]) + 15);
+  const [minute, setMinute] = useState(18 * 60 + 30);
   const [playing, setPlaying] = useState(false);
+  const [showNames, setShowNames] = useState(() => window.innerWidth > 600); // too crowded on a phone
   const [history, setHistory] = useState<Room[]>([]);
 
-  // The picture follows the mouse at once; the calculation may lag a moment behind.
-  const simulated = useDeferredValue(project);
+  const simulated = useSettled(project);
   const result = useMemo(() => simulateDay(simulated), [simulated]);
   const sunMinutes = useMemo(() => sunDay(project.climate), [project.climate]);
   const heat = result.rooms.find((r) => r.id === room.id)?.heat;
@@ -108,25 +137,28 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
   }, [playing]);
 
   const remember = () => setHistory((h) => [...h.slice(-49), room]);
-  const change = (patch: Partial<Room>) => dispatch({ type: "updateRoom", roomId: room.id, patch });
-  const edit = (patch: Partial<Room>) => {
+  const change = (patch: Partial<Omit<Room, "id">>) => dispatch({ type: "updateRoom", roomId: room.id, patch });
+  const edit = (patch: Partial<Omit<Room, "id">>) => {
     remember();
     change(patch);
   };
   const undo = () => {
-    const { id: _id, appliances: _appliances, ...before } = history[history.length - 1];
+    const { id: _id, ...before } = history[history.length - 1];
     change(before);
     setHistory(history.slice(0, -1));
   };
-  const select = (next: Selection) => {
-    setSelection(next);
-  };
   const show = (next: Selection) => {
     setSelection(next);
-    if (next.kind !== "room") setYaw(yawFacing(next.wall));
+    if ("wall" in next && surfaces[next.wall]) setYaw(yawFacing(surfaces[next.wall]));
+  };
+  const addObject = (appliance: Appliance) => {
+    remember();
+    dispatch({ type: "addAppliance", roomId: room.id, appliance });
+    setSelection({ kind: "object", id: appliance.id });
   };
 
   const comfort = heat && comfortText({ heat });
+  const isSelected = (next: Selection) => JSON.stringify(next) === JSON.stringify(selection);
 
   return (
     <div className="room-layout">
@@ -137,6 +169,10 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
             <span>Room {heat ? formatTemp(heat.tempC[minute]) : "–"}</span>
             <span>Outdoors {formatTemp(result.outsideC[minute])}</span>
             <span className="spacer" />
+            <label className="check">
+              <input type="checkbox" checked={showNames} onChange={(e) => setShowNames(e.target.checked)} />
+              Names
+            </label>
             <button type="button" className="button secondary small-button" onClick={() => setYaw(yaw + 45)} aria-label="Turn the room to the left">
               ⟲
             </button>
@@ -149,13 +185,14 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
           </div>
           <RoomScene
             room={room}
-            topFaces={project.house.topFaces}
+            topFaces={topFaces}
             yaw={yaw}
             onYaw={setYaw}
             selection={selection}
-            onSelect={select}
+            onSelect={setSelection}
             onDragStart={remember}
             onChange={change}
+            showNames={showNames}
             roomC={heat?.tempC[minute] ?? room.targetTempC}
             sun={sunMinutes[minute]}
             beam={project.options.sun ? sunMinutes[minute].beam : 0}
@@ -163,6 +200,13 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
             adults={present ? room.people.adults : 0}
             children={present ? room.people.children : 0}
           />
+          <div className="scene-legend small">
+            <span className="heats">Heater, giving heat now</span>
+            <span className="cools">Cooling now</span>
+            <span className="on">Other object, switched on</span>
+            <span className="off">Off</span>
+            <InfoTip term="colors" />
+          </div>
           <div className="time-controls">
             <button type="button" className="button" onClick={() => setPlaying(!playing)}>
               {playing ? "Pause" : "Play the day"}
@@ -179,8 +223,8 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
             />
           </div>
           <p className="muted small">
-            Drag the picture to turn the room. Drag a window to move it, its corners to resize it, and the arrows to pull a wall or the
-            ceiling. Click a wall to select it, for example to add a window or to say which way it faces.
+            Drag the picture to turn the room. Drag objects, windows and doors to move them, the corners of a window to resize it, and the arrows to
+            pull a wall or the ceiling. Click anything to change it on the right.
           </p>
         </section>
 
@@ -212,32 +256,42 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
             <PartButton active={selection.kind === "room"} onClick={() => show({ kind: "room" })}>
               Whole room
             </PartButton>
-            {WALL_INDEXES.map((i) => (
-              <span key={i} className="part-group">
-                <PartButton active={selection.kind === "wall" && selection.wall === i} onClick={() => show({ kind: "wall", wall: i })}>
-                  {COMPASS_LABELS[wallCompass(project.house.topFaces, i)]} wall
+            {surfaces.map((s) => (
+              <span key={s.index} className="part-group">
+                <PartButton active={isSelected({ kind: "wall", wall: s.index })} onClick={() => show({ kind: "wall", wall: s.index })}>
+                  {surfaceTitle(topFaces, s)}
                 </PartButton>
-                {room.walls[i].windows.map((w, n) => (
-                  <PartButton
-                    key={w.id}
-                    active={selection.kind === "window" && selection.id === w.id}
-                    onClick={() => show({ kind: "window", wall: i, id: w.id })}
-                  >
+                {room.walls[s.index].windows.map((w, n) => (
+                  <PartButton key={w.id} active={isSelected({ kind: "window", wall: s.index, id: w.id })} onClick={() => show({ kind: "window", wall: s.index, id: w.id })}>
                     Window {n + 1}
+                  </PartButton>
+                ))}
+                {room.walls[s.index].doors.map((d, n) => (
+                  <PartButton key={d.id} active={isSelected({ kind: "door", wall: s.index, id: d.id })} onClick={() => show({ kind: "door", wall: s.index, id: d.id })}>
+                    Door {room.walls[s.index].doors.length > 1 ? n + 1 : ""}
                   </PartButton>
                 ))}
               </span>
             ))}
+            <span className="part-title">Objects</span>
+            <span className="part-group">
+              {room.appliances.map((a) => (
+                <PartButton key={a.id} active={isSelected({ kind: "object", id: a.id })} onClick={() => show({ kind: "object", id: a.id })}>
+                  {a.name || TYPE_LABELS[a.type]}
+                </PartButton>
+              ))}
+            </span>
+            <AddObjectButton house={project.house} roomName={room.name || "the room"} onAdd={addObject} />
           </nav>
-          <PartEditor room={room} topFaces={project.house.topFaces} selection={selection} onSelect={show} edit={edit} dispatch={dispatch} />
+          <PartEditor room={room} house={project.house} selection={selection} onSelect={show} edit={edit} dispatch={dispatch} />
         </section>
-        <BalanceCard items={balance} minute={minute} />
+        <BalanceCard items={balance} minute={minute} objects={room.appliances.map((a) => ({ name: a.name, type: a.type, watts: (running.get(a.id) ?? 0) * a.powerW * heatPerWatt(a) }))} />
       </div>
     </div>
   );
 }
 
-function PartButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function PartButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" className="part-button" aria-pressed={active} onClick={onClick}>
       {children}
@@ -247,33 +301,58 @@ function PartButton({ active, onClick, children }: { active: boolean; onClick: (
 
 interface EditorProps {
   room: Room;
-  topFaces: Compass;
+  house: House;
   selection: Selection;
   onSelect: (selection: Selection) => void;
-  edit: (patch: Partial<Room>) => void;
+  edit: (patch: Partial<Omit<Room, "id">>) => void;
   dispatch: Props["dispatch"];
 }
 
 function PartEditor(props: EditorProps) {
   const { room, selection } = props;
-  if (selection.kind === "wall") return <WallEditor {...props} wall={selection.wall} />;
-  if (selection.kind === "window") {
-    const window = room.walls[selection.wall].windows.find((w) => w.id === selection.id);
-    if (window) return <WindowEditor {...props} wall={selection.wall} window={window} />;
+  if (selection.kind === "object") {
+    const appliance = room.appliances.find((a) => a.id === selection.id);
+    if (appliance) return <ObjectEditor {...props} appliance={appliance} />;
+  }
+  const surface = "wall" in selection ? roomSurfaces(room)[selection.wall] : undefined;
+  if (surface) {
+    const wall = room.walls[surface.index];
+    if (selection.kind === "wall") return <WallEditor {...props} surface={surface} />;
+    const window = selection.kind === "window" && wall.windows.find((w) => w.id === selection.id);
+    if (window) return <WindowEditor {...props} surface={surface} window={window} />;
+    const door = selection.kind === "door" && wall.doors.find((d) => d.id === selection.id);
+    if (door) return <DoorEditor {...props} surface={surface} door={door} />;
   }
   return <WholeRoomEditor {...props} />;
 }
 
-function WholeRoomEditor({ room, edit }: EditorProps) {
-  const { people } = room;
+const SHAPES = ["rect", "L", "oval"] as const;
+const CORNERS = ["0", "1", "2", "3"] as const;
+
+function WholeRoomEditor({ room, house, edit }: EditorProps) {
+  const { people, shape } = room;
+  const walls = (side: number) => COMPASS_LABELS[wallCompass(house.topFaces, side)].toLowerCase();
+  const changeShape = (kind: (typeof SHAPES)[number]) => {
+    const half = (x: number) => Math.round(x * 5) / 10;
+    const next: Room["shape"] = kind === "L" ? { kind, corner: 1, cutLengthM: half(room.lengthM), cutWidthM: half(room.widthM) } : { kind };
+    edit(reshape(room, { shape: next }));
+  };
   return (
     <div className="part-editor">
       <TextField label="Room name" value={room.name} onChange={(name) => edit({ name })} />
+      <Select
+        label="Shape"
+        info="roomShape"
+        value={shape.kind}
+        options={SHAPES}
+        labels={{ rect: "Rectangle", L: "L-shape", oval: "Oval or round" }}
+        onChange={changeShape}
+      />
       <div className="field-grid">
         <NumberField label="Length" unit="m" value={room.lengthM} {...WALL_RANGE} step={0.05} decimals={2} onChange={(lengthM) => edit({ lengthM })} />
         <NumberField label="Width" unit="m" value={room.widthM} {...WALL_RANGE} step={0.05} decimals={2} onChange={(widthM) => edit({ widthM })} />
         <NumberField
-          label="Wall height"
+          label={room.roof ? "Height in the middle" : "Wall height"}
           unit="m"
           value={room.ceilingHeightM}
           {...HEIGHT_RANGE}
@@ -283,6 +362,64 @@ function WholeRoomEditor({ room, edit }: EditorProps) {
         />
         <span className="muted small volume">{roomArea(room).toFixed(1)} m²</span>
       </div>
+      {shape.kind === "L" && (
+        <div className="field-grid">
+          <Select
+            label="Missing corner"
+            value={String(shape.corner) as (typeof CORNERS)[number]}
+            options={CORNERS}
+            labels={{
+              "0": `${walls(0)}–${walls(3)}`,
+              "1": `${walls(0)}–${walls(1)}`,
+              "2": `${walls(2)}–${walls(1)}`,
+              "3": `${walls(2)}–${walls(3)}`,
+            }}
+            onChange={(corner) => edit(reshape(room, { shape: { ...shape, corner: Number(corner) as 0 | 1 | 2 | 3 } }))}
+          />
+          <span />
+          <NumberField
+            label="Its length"
+            unit="m"
+            value={shape.cutLengthM}
+            min={0.1}
+            max={Math.max(0.1, room.lengthM - 0.5)}
+            step={0.1}
+            decimals={2}
+            onChange={(cutLengthM) => edit({ shape: { ...shape, cutLengthM } })}
+          />
+          <NumberField
+            label="Its width"
+            unit="m"
+            value={shape.cutWidthM}
+            min={0.1}
+            max={Math.max(0.1, room.widthM - 0.5)}
+            step={0.1}
+            decimals={2}
+            onChange={(cutWidthM) => edit({ shape: { ...shape, cutWidthM } })}
+          />
+        </div>
+      )}
+      {shape.kind === "rect" && (
+        <span className="label-row">
+          <label className="check">
+            <input type="checkbox" checked={room.roof !== null} onChange={(e) => edit(reshape(room, { roof: e.target.checked ? { lowWallM: 1 } : null }))} />
+            Directly under a sloped roof
+          </label>
+          <InfoTip term="slopedRoof" />
+        </span>
+      )}
+      {room.roof && (
+        <NumberField
+          label="Height of the low walls"
+          unit="m"
+          value={room.roof.lowWallM}
+          min={LOW_WALL_RANGE.min}
+          max={Math.min(LOW_WALL_RANGE.max, room.ceilingHeightM)}
+          step={0.1}
+          decimals={2}
+          onChange={(lowWallM) => edit({ roof: { lowWallM } })}
+        />
+      )}
       <Select
         label="Insulation"
         info="insulation"
@@ -305,111 +442,182 @@ function WholeRoomEditor({ room, edit }: EditorProps) {
         People in this room <InfoTip term="people" />
       </h3>
       <div className="field-grid">
-        <NumberField
-          label="Adults"
-          value={people.adults}
-          {...PEOPLE_RANGE}
-          integer
-          onChange={(adults) => edit({ people: { ...people, adults } })}
-        />
-        <NumberField
-          label="Children"
-          value={people.children}
-          {...PEOPLE_RANGE}
-          integer
-          onChange={(children) => edit({ people: { ...people, children } })}
-        />
+        <NumberField label="Adults" value={people.adults} {...PEOPLE_RANGE} integer onChange={(adults) => edit({ people: { ...people, adults } })} />
+        <NumberField label="Children" value={people.children} {...PEOPLE_RANGE} integer onChange={(children) => edit({ people: { ...people, children } })} />
       </div>
       <ScheduleEditor schedule={people.schedule} emptyText="Nobody is ever here" onChange={(schedule) => edit({ people: { ...people, schedule } })} />
     </div>
   );
 }
 
-function WallEditor({ room, topFaces, wall, onSelect, edit, dispatch }: EditorProps & { wall: number }) {
-  const { outside, windows } = room.walls[wall];
-  const lengthKey = wall % 2 === 0 ? "lengthM" : "widthM";
-  const setWall = (next: Room["walls"][number]) => edit({ walls: room.walls.map((w, i) => (i === wall ? next : w)) });
-
-  const addWindow = () => {
-    const length = Math.floor(wallLengthM(room, wall) * 100);
-    const height = Math.floor(room.ceilingHeightM * 100);
-    // The first free place from the left, with a smaller window if needed.
-    for (const widthCm of [140, 100, 60, 30]) {
-      for (let fromLeftCm = Math.min(30, Math.max(0, length - widthCm)); fromLeftCm + widthCm <= length; fromLeftCm += 10) {
-        const window = fitWindow(newWindow({ widthCm, fromLeftCm }), length, height);
-        if (windows.some((w) => windowsOverlap(w, window))) continue;
-        setWall({ outside, windows: [...windows, window] });
-        return onSelect({ kind: "window", wall, id: window.id });
-      }
-    }
-  };
+function ObjectEditor({ room, house, appliance, onSelect, edit }: EditorProps & { appliance: Appliance }) {
+  const update = (patch: Partial<Omit<Appliance, "id">>) =>
+    edit({ appliances: room.appliances.map((a) => (a.id === appliance.id ? { ...a, ...patch } : a)) });
+  const props = { appliance, house, update };
+  const placed = placeObjects(room).find((o) => o.appliance.id === appliance.id);
+  const canTurn = placed && placed.mount !== "wall" && placed.mount !== "ceiling";
+  const turned = canTurn ? movedTo(room, placed, placed.x, placed.y, (placed.turnDeg + 90) % 360) : null;
 
   return (
     <div className="part-editor">
-      <h3>{COMPASS_LABELS[wallCompass(topFaces, wall)]} wall</h3>
-      <div className="field-grid">
-        <NumberField
-          label="Length"
-          unit="m"
-          value={wallLengthM(room, wall)}
-          {...WALL_RANGE}
-          step={0.05}
-          decimals={2}
-          onChange={(value) => edit({ [lengthKey]: value })}
-        />
-        <NumberField
-          label="Height"
-          unit="m"
-          value={room.ceilingHeightM}
-          {...HEIGHT_RANGE}
-          step={0.05}
-          decimals={2}
-          onChange={(ceilingHeightM) => edit({ ceilingHeightM })}
-        />
-      </div>
-      <Select
-        label="This wall faces"
-        info="topFaces"
-        value={wallCompass(topFaces, wall)}
-        options={COMPASS}
-        labels={COMPASS_LABELS}
-        // The house is stored by the direction of the first wall; each next wall is two steps (90°) further.
-        onChange={(value) => dispatch({ type: "setTopFaces", topFaces: wallCompass(value, 4 - wall) })}
-      />
-      <p className="muted small">Turns the whole house: the other walls and rooms follow.</p>
-      <span className="label-row">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={outside}
-            onChange={(e) => setWall({ outside: e.target.checked, windows: e.target.checked ? windows : [] })}
+      <h3>{TYPE_LABELS[appliance.type]}</h3>
+      <TextField label="Name" value={appliance.name} onChange={(name) => update({ name })} />
+      {!isFurniture(appliance.type) && (
+        <>
+          <SourceField {...props} />
+          <NumberField
+            label={appliance.type === "pool" ? "Power of the heater" : "Power"}
+            info="power"
+            unit="W"
+            value={appliance.powerW}
+            min={0}
+            step={10}
+            onChange={(powerW) => update({ powerW })}
           />
-          Outdoors is behind this wall
-        </label>
-        <InfoTip term="outsideWalls" />
-      </span>
-      {outside ? (
-        <button type="button" className="button secondary" onClick={addWindow}>
-          + Add window
-        </button>
-      ) : (
-        <p className="muted small">There is another room behind it, so it has no windows.</p>
+          {appliance.type === "other" && <HeatShareField {...props} />}
+          <WhenField {...props} />
+          {appliance.type === "pool" && <PoolFields {...props} />}
+        </>
       )}
+      <div className="editor-actions">
+        {canTurn && (
+          <button type="button" className="button secondary" disabled={!turned} onClick={() => turned && update({ place: turned })}>
+            Turn
+          </button>
+        )}
+        <button
+          type="button"
+          className="button danger"
+          onClick={() => {
+            edit({ appliances: room.appliances.filter((a) => a.id !== appliance.id) });
+            onSelect({ kind: "room" });
+          }}
+        >
+          Delete
+        </button>
+      </div>
+      {appliance.type === "floor_heating" && <p className="muted small">Floor heating warms the whole floor. In the picture its pipes turn red while it works.</p>}
     </div>
   );
 }
 
-function WindowEditor({ room, topFaces, wall, window, onSelect, edit }: EditorProps & { wall: number; window: RoomWindow }) {
-  const length = Math.floor(wallLengthM(room, wall) * 100);
-  const height = Math.floor(room.ceilingHeightM * 100);
-  const others = room.walls[wall].windows.filter((w) => w.id !== window.id);
-  const setWindows = (windows: RoomWindow[]) => edit({ walls: room.walls.map((w, i) => (i === wall ? { ...w, windows } : w)) });
-  const update = (patch: Partial<RoomWindow>) =>
-    setWindows(room.walls[wall].windows.map((w) => (w.id === window.id ? fitWindow({ ...w, ...patch }, length, height) : w)));
+function WallEditor({ room, house, surface, onSelect, edit, dispatch }: EditorProps & { surface: Surface }) {
+  const wall = room.walls[surface.index];
+  const { topFaces } = house;
+  const roof = surface.kind === "roof";
+  const setWall = (next: Room["walls"][number]) => edit({ walls: room.walls.map((w, i) => (i === surface.index ? next : w)) });
+  // Only walls over the full length or width can be changed here; the others follow from the shape.
+  const key = surface.side % 2 === 0 ? "lengthM" : "widthM";
+  const whole = room.shape.kind !== "oval" && Math.abs(surface.lengthM - room[key]) < 0.001;
+
+  /** First free place from the left. */
+  const freePlace = (widths: number[], heightCm: number, sillCm: number) => {
+    for (const widthCm of widths) {
+      for (let fromLeftCm = 20; fromLeftCm + widthCm <= wallLengthCm(surface); fromLeftCm += 10) {
+        const box = fitBox({ widthCm, heightCm, fromLeftCm, sillCm }, surface);
+        if (!otherBoxes(wall, "").some((o) => boxesOverlap(o, box))) return box;
+      }
+    }
+    return null;
+  };
+  const windowPlace = freePlace([140, 100, 60, 30], roof ? 120 : 130, roof ? 60 : 90);
+  const doorPlace = roof ? null : freePlace(wall.outside ? [100, 80] : [80, 70], 200, 0);
+
+  const setOutside = (outside: boolean) =>
+    setWall({
+      outside,
+      windows: outside ? wall.windows : [],
+      doors: wall.doors.map((d) => ({ ...d, kind: outside ? ("front" as const) : ("inside" as const) })),
+    });
 
   return (
     <div className="part-editor">
-      <h3>Window in the {COMPASS_LABELS[wallCompass(topFaces, wall)].toLowerCase()} wall</h3>
+      <h3>{surfaceTitle(topFaces, surface)}</h3>
+      {whole && !roof ? (
+        <div className="field-grid">
+          <NumberField label="Length" unit="m" value={surface.lengthM} {...WALL_RANGE} step={0.05} decimals={2} onChange={(value) => edit({ [key]: value })} />
+          {!room.roof && (
+            <NumberField
+              label="Height"
+              unit="m"
+              value={room.ceilingHeightM}
+              {...HEIGHT_RANGE}
+              step={0.05}
+              decimals={2}
+              onChange={(ceilingHeightM) => edit({ ceilingHeightM })}
+            />
+          )}
+        </div>
+      ) : (
+        <p className="muted small">
+          {surface.lengthM.toFixed(2)} m long, {surface.heightM.toFixed(2)} m {roof ? "up the slope" : "high"}. Change it under “Whole room”.
+        </p>
+      )}
+      <Select
+        label={roof ? "This side faces" : "This wall faces"}
+        info="topFaces"
+        value={wallCompass(topFaces, surface.side)}
+        options={COMPASS}
+        labels={COMPASS_LABELS}
+        // The house is stored by the direction of the top wall; each next side is two steps (90°) further.
+        onChange={(value) => dispatch({ type: "setTopFaces", topFaces: wallCompass(value, 4 - surface.side) })}
+      />
+      <p className="muted small">Turns the whole house: the other walls and rooms follow.</p>
+      {!roof && (
+        <span className="label-row">
+          <label className="check">
+            <input type="checkbox" checked={wall.outside} onChange={(e) => setOutside(e.target.checked)} />
+            Outdoors is behind this wall
+          </label>
+          <InfoTip term="outsideWalls" />
+        </span>
+      )}
+      <div className="editor-actions">
+        {wall.outside && (
+          <button
+            type="button"
+            className="button secondary"
+            disabled={!windowPlace}
+            onClick={() => {
+              const window = newWindow(windowPlace!);
+              setWall({ ...wall, windows: [...wall.windows, window] });
+              onSelect({ kind: "window", wall: surface.index, id: window.id });
+            }}
+          >
+            + Add window
+          </button>
+        )}
+        {!roof && (
+          <button
+            type="button"
+            className="button secondary"
+            disabled={!doorPlace}
+            onClick={() => {
+              const { widthCm, heightCm, fromLeftCm } = doorPlace!;
+              const door = newDoor(wall.outside ? "front" : "inside", { widthCm, heightCm, fromLeftCm });
+              setWall({ ...wall, doors: [...wall.doors, door] });
+              onSelect({ kind: "door", wall: surface.index, id: door.id });
+            }}
+          >
+            + Add door
+          </button>
+        )}
+      </div>
+      {!wall.outside && <p className="muted small">There is another room behind it, so it has no windows.</p>}
+    </div>
+  );
+}
+
+function WindowEditor({ room, house, surface, window, onSelect, edit }: EditorProps & { surface: Surface; window: RoomWindow }) {
+  const wall = room.walls[surface.index];
+  const length = wallLengthCm(surface);
+  const height = freeHeightCm(surface, window.fromLeftCm, window.widthCm);
+  const setWindows = (windows: RoomWindow[]) => edit({ walls: room.walls.map((w, i) => (i === surface.index ? { ...w, windows } : w)) });
+  const update = (patch: Partial<RoomWindow>) => setWindows(wall.windows.map((w) => (w.id === window.id ? fitWindow({ ...w, ...patch }, surface) : w)));
+
+  return (
+    <div className="part-editor">
+      <h3>Window, {surfaceTitle(house.topFaces, surface).toLowerCase()}</h3>
       <div className="field-grid">
         <NumberField label="Width" unit="cm" value={window.widthCm} min={20} max={length} integer onChange={(widthCm) => update({ widthCm })} />
         <NumberField label="Height" unit="cm" value={window.heightCm} min={20} max={height} integer onChange={(heightCm) => update({ heightCm })} />
@@ -419,43 +627,29 @@ function WindowEditor({ room, topFaces, wall, window, onSelect, edit }: EditorPr
           unit="cm"
           value={window.fromLeftCm}
           min={0}
-          max={length - window.widthCm}
+          max={Math.max(0, length - window.widthCm)}
           integer
           onChange={(fromLeftCm) => update({ fromLeftCm })}
         />
         <NumberField
-          label="Above floor"
+          label={surface.kind === "roof" ? "Up the slope" : "Above floor"}
           unit="cm"
           value={window.sillCm}
           min={0}
-          max={height - window.heightCm}
+          max={Math.max(0, height - window.heightCm)}
           integer
           onChange={(sillCm) => update({ sillCm })}
         />
       </div>
-      {others.some((w) => windowsOverlap(w, window)) && <p className="warning small">This window overlaps another one.</p>}
-      <Select
-        label="Glass"
-        info="glass"
-        value={window.glass}
-        options={GLASS_TYPES}
-        labels={GLASS_LABELS}
-        onChange={(glass: GlassType) => update({ glass })}
-      />
-      <Select
-        label="Sun protection"
-        info="shade"
-        value={window.shade}
-        options={SHADE_TYPES}
-        labels={SHADE_LABELS}
-        onChange={(shade: ShadeType) => update({ shade })}
-      />
+      {otherBoxes(wall, window.id).some((o) => boxesOverlap(o, window)) && <p className="warning small">This window overlaps another window or a door.</p>}
+      <Select label="Glass" info="glass" value={window.glass} options={GLASS_TYPES} labels={GLASS_LABELS} onChange={(glass) => update({ glass })} />
+      <Select label="Sun protection" info="shade" value={window.shade} options={SHADE_TYPES} labels={SHADE_LABELS} onChange={(shade) => update({ shade })} />
       <button
         type="button"
         className="button danger"
         onClick={() => {
-          setWindows(others);
-          onSelect({ kind: "wall", wall });
+          setWindows(wall.windows.filter((w) => w.id !== window.id));
+          onSelect({ kind: "wall", wall: surface.index });
         }}
       >
         Delete window
@@ -464,31 +658,53 @@ function WindowEditor({ room, topFaces, wall, window, onSelect, edit }: EditorPr
   );
 }
 
-interface SelectProps<T extends string> {
-  label: string;
-  info?: Term;
-  value: T;
-  options: readonly T[];
-  labels: Record<T, string>;
-  onChange: (value: T) => void;
-}
+function DoorEditor({ room, house, surface, door, onSelect, edit }: EditorProps & { surface: Surface; door: Door }) {
+  const wall = room.walls[surface.index];
+  const length = wallLengthCm(surface);
+  const setDoors = (doors: Door[]) => edit({ walls: room.walls.map((w, i) => (i === surface.index ? { ...w, doors } : w)) });
+  const update = (patch: Partial<Door>) => setDoors(wall.doors.map((d) => (d.id === door.id ? fitDoor({ ...d, ...patch }, surface) : d)));
+  const box = { fromLeftCm: door.fromLeftCm, widthCm: door.widthCm, sillCm: 0, heightCm: door.heightCm };
+  /** A garage door is much wider than a front door. */
+  const changeKind = (kind: DoorKind) => {
+    const garage = (k: DoorKind) => k.startsWith("garage");
+    const { widthCm, heightCm } = newDoor(kind);
+    update({ kind, ...(garage(kind) !== garage(door.kind) && { widthCm, heightCm }) });
+  };
 
-function Select<T extends string>({ label, info, value, options, labels, onChange }: SelectProps<T>) {
-  const id = useId();
   return (
-    <span className="field">
-      <span className="label-row">
-        <label htmlFor={id}>{label}</label>
-        {info && <InfoTip term={info} />}
-      </span>
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value as T)}>
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {labels[o]}
-          </option>
-        ))}
-      </select>
-    </span>
+    <div className="part-editor">
+      <h3>Door, {surfaceTitle(house.topFaces, surface).toLowerCase()}</h3>
+      {wall.outside ? (
+        <Select label="Kind" info="doorKind" value={door.kind} options={DOOR_KINDS.filter((k) => k !== "inside")} labels={DOOR_LABELS} onChange={changeKind} />
+      ) : (
+        <p className="muted small">Leads to another room.</p>
+      )}
+      <div className="field-grid">
+        <NumberField label="Width" unit="cm" value={door.widthCm} min={50} max={length} integer onChange={(widthCm) => update({ widthCm })} />
+        <NumberField label="Height" unit="cm" value={door.heightCm} min={50} max={Math.floor(surface.heightM * 100)} integer onChange={(heightCm) => update({ heightCm })} />
+        <NumberField
+          label="From left corner"
+          info="fromLeft"
+          unit="cm"
+          value={door.fromLeftCm}
+          min={0}
+          max={Math.max(0, length - door.widthCm)}
+          integer
+          onChange={(fromLeftCm) => update({ fromLeftCm })}
+        />
+      </div>
+      {otherBoxes(wall, door.id).some((o) => boxesOverlap(o, box)) && <p className="warning small">This door overlaps a window or another door.</p>}
+      <button
+        type="button"
+        className="button danger"
+        onClick={() => {
+          setDoors(wall.doors.filter((d) => d.id !== door.id));
+          onSelect({ kind: "wall", wall: surface.index });
+        }}
+      >
+        Delete door
+      </button>
+    </div>
   );
 }
 
@@ -496,19 +712,29 @@ const BALANCE_LABELS: Record<BalanceItem["part"], string> = {
   heaters: "Heating",
   sun: "Sunshine",
   people: "People",
-  appliances: "Appliances",
+  appliances: "Other objects",
+  pool: "Pool",
   walls: "Walls",
   windows: "Windows",
+  doors: "Doors",
   roof: "Roof",
   floor: "Floor",
   air: "Fresh air",
   neighbours: "Other rooms",
 };
 
+interface BalanceProps {
+  items: BalanceItem[];
+  minute: number;
+  /** Heat each object gives at this moment. */
+  objects: { name: string; type: Appliance["type"]; watts: number }[];
+}
+
 /** Where the heat comes from and where it goes at the chosen time. */
-function BalanceCard({ items, minute }: { items: BalanceItem[]; minute: number }) {
+function BalanceCard({ items, minute, objects }: BalanceProps) {
   const shown = items.filter((i) => Math.abs(i.watts) >= 0.5);
   const largest = Math.max(1, ...shown.map((i) => Math.abs(i.watts)));
+  const giving = objects.filter((o) => o.watts >= 0.5).sort((a, b) => b.watts - a.watts);
   const group = (sign: 1 | -1) => {
     const list = shown.filter((i) => Math.sign(i.watts) === sign).sort((a, b) => Math.abs(b.watts) - Math.abs(a.watts));
     const total = list.reduce((sum, i) => sum + Math.abs(i.watts), 0);
@@ -537,6 +763,18 @@ function BalanceCard({ items, minute }: { items: BalanceItem[]; minute: number }
       </h2>
       {group(1)}
       {group(-1)}
+      <div className="balance objects">
+        <div className="balance-head">
+          <span>Objects giving heat now</span>
+        </div>
+        {giving.length === 0 && <div className="muted small">None at this time.</div>}
+        {giving.map((o, i) => (
+          <div key={i} className="balance-row">
+            <span className="object-heat">{o.name}</span>
+            <span className="num">{formatWatts(o.watts)}</span>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

@@ -1,9 +1,9 @@
-import { heatDemandW, isClimateAppliance, isCooling, type HeatSourceKind, type Project, type Room } from "../engine";
-import { newAppliance } from "./factories";
+import { heatDemandW, type ApplianceSource, type Project, type Room } from "../engine";
+import { heats, newAppliance } from "./factories";
 
 export const allRooms = (project: Project): Room[] => project.house.floors.flatMap((f) => f.rooms);
 
-export const hasHeating = (room: Room): boolean => room.appliances.some((a) => isClimateAppliance(a.type) && !isCooling(a));
+export const hasHeating = (room: Room): boolean => room.appliances.some(heats);
 
 export const roomsWithoutHeating = (project: Project): Room[] => allRooms(project).filter((r) => !hasHeating(r));
 
@@ -14,7 +14,7 @@ export function radiatorPowerW(project: Project, roomId: string): number {
 }
 
 /** Adds a radiator of fitting size to every room that has no heating yet. */
-export function addMissingRadiators(project: Project, source?: HeatSourceKind): Project {
+export function addMissingRadiators(project: Project, source?: ApplianceSource): Project {
   const missing = new Map(roomsWithoutHeating(project).map((r) => [r.id, radiatorPowerW(project, r.id)]));
   return mapProjectRooms(project, (room) => {
     const powerW = missing.get(room.id);

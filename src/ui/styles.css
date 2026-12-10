@@ -14,6 +14,7 @@
   --series-1-fill: rgba(37, 125, 224, 0.14);
   --series-outside: #5f7f95;
   --series-room: #c2500e;
+  --series-solar: #b8860b;
   --grid: #e6e8e5;
   --radius: 10px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -40,6 +41,7 @@
     --series-1-fill: rgba(51, 140, 237, 0.2);
     --series-outside: #8fb0c6;
   --series-room: #f08a4b;
+  --series-solar: #e8c04a;
   --grid: #2b302d;
   }
 }
@@ -677,6 +679,243 @@ h3 {
   font-size: 0.95rem;
 }
 
+.weather {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  align-items: flex-end;
+}
+
+.weather .climate-fields {
+  flex: 1 1 24rem;
+}
+
+.weather .field-input {
+  color: var(--text-2);
+}
+
+.weather-curve {
+  flex: 0 1 22rem;
+  margin: 0;
+}
+
+.weather-curve svg {
+  display: block;
+  width: 100%;
+}
+
+.weather-curve text {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--text);
+}
+
+.weather-curve .hour {
+  font-size: 11px;
+  font-weight: 400;
+  fill: var(--text-2);
+}
+
+.warm-time {
+  fill: color-mix(in srgb, var(--series-room) 18%, transparent);
+}
+
+.no-electricity {
+  margin: 0.75rem 0 0;
+}
+
+.source-choice + .source-row,
+.source-choice {
+  margin-top: 0.5rem;
+}
+
+.add-floor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.add-floor .button {
+  align-self: center;
+}
+
+.just-added {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.object-table h3 {
+  margin: 0.5rem 0 0.4rem;
+}
+
+.object-table .appliances td {
+  width: 1%;
+}
+
+.object-table .appliances td:nth-child(4) {
+  width: auto;
+}
+
+.source-field,
+.when {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.source-field .warning {
+  max-width: 14rem;
+}
+
+.use-fields,
+.standby,
+.warms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.use-fields {
+  font-size: 0.9rem;
+}
+
+.use-fields input[type="number"],
+.standby input[type="number"] {
+  width: 4rem;
+}
+
+.standby,
+.warms {
+  margin-top: 0.35rem;
+}
+
+.pool-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.6rem 1rem;
+}
+
+.pool-fields input[type="number"] {
+  width: 4.5rem;
+}
+
+.appliances .pool-row td {
+  border-top: 0;
+  padding-bottom: 0.75rem;
+}
+
+.furniture {
+  margin: 0.25rem 0;
+}
+
+.furniture-item {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 0.5rem;
+}
+
+.object-dialog {
+  width: min(46rem, calc(100vw - 1.5rem));
+  max-height: calc(100vh - 2rem);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.object-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dialog-body {
+  padding: 1rem 1.25rem 1.25rem;
+}
+
+.dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.object-dialog section h3 {
+  margin: 1rem 0 0.4rem;
+}
+
+.object-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: 0.4rem;
+}
+
+.object-choice {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.object-choice .small {
+  white-space: nowrap;
+}
+
+.object-choice:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.object-choice:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.own-object {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.8rem;
+}
+
+.dialog-actions,
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.part-title {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+
+.balance.objects .balance-row {
+  grid-template-columns: 1fr 4rem;
+}
+
+.legend-item.series-use::before {
+  border-top-color: var(--series-1);
+}
+
+.legend-item.series-solar::before {
+  border-top-color: var(--series-solar);
+}
+
+.chart .solar-line {
+  fill: none;
+  stroke: var(--series-solar);
+  stroke-width: 2;
+}
+
 /* ---- Room view ------------------------------------------------------- */
 
 .room-layout {
@@ -775,7 +1014,12 @@ h3 {
   stroke-width: 3;
   stroke-linecap: round;
   opacity: 0.65;
-  pointer-events: none;
+  cursor: pointer;
+}
+
+.floor-pipes.selected polyline {
+  stroke-width: 5;
+  opacity: 1;
 }
 
 .sun-patch {
@@ -784,32 +1028,71 @@ h3 {
   pointer-events: none;
 }
 
-.scene-wall.back > polygon:first-of-type {
-  fill: color-mix(in srgb, var(--room-color) 55%, #ffffff);
+.scene-wall .surface {
   stroke: #4c4a45;
   stroke-width: 1.5;
-  cursor: pointer;
+  stroke-linejoin: round;
 }
 
-.scene-wall.back.outside > polygon:first-of-type {
+/* The flat parts of a curved wall must look like one piece; its edges are drawn on top. */
+.scene-wall .surface.curved {
+  stroke: none;
+}
+
+.scene-wall.back .surface.curved {
+  stroke: color-mix(in srgb, var(--room-color) 55%, #ffffff);
+  stroke-width: 1;
+}
+
+.scene-wall .edge {
+  fill: none;
+  stroke: #4c4a45;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.scene-wall.back.outside .edge {
   stroke-width: 4;
 }
 
-.scene-wall.back.selected > polygon:first-of-type {
+.scene-wall.front .edge {
+  stroke-width: 1;
+  stroke-dasharray: 5 5;
+  opacity: 0.45;
+}
+
+.scene-wall.selected .edge {
   stroke: #1f6f4a;
   stroke-width: 5;
 }
 
-.scene-wall.front > polygon:first-of-type {
+.scene-wall.back .surface {
+  fill: color-mix(in srgb, var(--room-color) 55%, #ffffff);
+  cursor: pointer;
+}
+
+.scene-wall.back.outside .surface:not(.curved) {
+  stroke-width: 4;
+}
+
+.scene-wall.back.roof .surface {
+  fill: color-mix(in srgb, var(--room-color) 45%, #e9dfd2);
+}
+
+.scene-wall.back.selected .surface:not(.curved) {
+  stroke: #1f6f4a;
+  stroke-width: 5;
+}
+
+.scene-wall.front .surface {
   fill: none;
-  stroke: #4c4a45;
   stroke-width: 1;
   stroke-dasharray: 5 5;
-  opacity: 0.5;
+  opacity: 0.45;
   pointer-events: none;
 }
 
-.scene-wall.front.selected > polygon:first-of-type {
+.scene-wall.front.selected .surface:not(.curved) {
   stroke: #1f6f4a;
   stroke-width: 3;
   opacity: 1;
@@ -893,17 +1176,171 @@ h3 {
   pointer-events: none;
 }
 
-.scene-appliance {
-  stroke: #55524c;
+.scene-door polygon {
+  fill: #b98d5f;
+  stroke: #6d4f31;
+  stroke-width: 2;
+  cursor: move;
+  touch-action: none;
+}
+
+.scene-door circle {
+  fill: #f3e3b5;
+  pointer-events: none;
+}
+
+.scene-door.garage polygon,
+.scene-door.garage_insulated polygon {
+  fill: #b9c0c4;
+  stroke: #5d666b;
+}
+
+.scene-door polyline {
+  fill: none;
+  stroke: #5d666b;
   stroke-width: 1.5;
+  pointer-events: none;
 }
 
-.scene-appliance.heat {
-  fill: color-mix(in srgb, #e2431c var(--share), #f4f2ee);
+.scene-door.front polygon {
+  fill-opacity: 0.22;
+  stroke-dasharray: 5 4;
 }
 
-.scene-appliance.cool {
-  fill: color-mix(in srgb, #2b7fd6 var(--share), #f4f2ee);
+.scene-door.back.front polygon {
+  fill-opacity: 1;
+  stroke-dasharray: none;
+}
+
+.scene-door.selected polygon {
+  stroke: #1f6f4a;
+  stroke-width: 4;
+  stroke-dasharray: none;
+}
+
+/* An object has one colour; its sides are darker than its top. */
+.scene-object {
+  --color: #e4e6e6;
+  cursor: move;
+  touch-action: none;
+}
+
+.scene-object.furniture {
+  --color: #d2b48c;
+}
+
+.scene-object.sofa,
+.scene-object.bed {
+  --color: #a9b8c9;
+}
+
+.scene-object.wood_stove.off,
+.scene-object.tv.off,
+.scene-object.console.off,
+.scene-object.computer.off {
+  --color: #7b8085;
+}
+
+.scene-object.heats {
+  --color: color-mix(in srgb, #e2431c var(--share), #f6efe9);
+}
+
+.scene-object.cools {
+  --color: color-mix(in srgb, #2b7fd6 var(--share), #eef3f7);
+}
+
+.scene-object.on {
+  --color: color-mix(in srgb, #f5b81c var(--share), #fbf6e6);
+}
+
+.scene-object polygon {
+  stroke: #4c4a45;
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.scene-object .top {
+  fill: var(--color);
+}
+
+.scene-object .side {
+  fill: color-mix(in srgb, var(--color) 82%, #2d2a26);
+}
+
+.scene-object .side1 {
+  fill: color-mix(in srgb, var(--color) 70%, #2d2a26);
+}
+
+.scene-object.selected polygon {
+  stroke: #1f6f4a;
+  stroke-width: 3;
+}
+
+.scene-object .shelf {
+  fill: #d2b48c;
+  stroke: #8a6d47;
+  stroke-width: 3;
+}
+
+.object-name {
+  font-size: 12px;
+  fill: #1c1f1d;
+  stroke: #ffffff;
+  stroke-width: 3;
+  paint-order: stroke;
+  pointer-events: none;
+}
+
+.scene-pool {
+  cursor: move;
+  touch-action: none;
+}
+
+.scene-pool .edge {
+  fill: #f1f1ee;
+  stroke: #6b7276;
+}
+
+.scene-pool .water {
+  fill: #4fb3dc;
+}
+
+.scene-pool.selected .edge {
+  stroke: #1f6f4a;
+  stroke-width: 4;
+}
+
+.scene-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.1rem;
+  align-items: center;
+  margin-top: 0.5rem;
+  color: var(--text-2);
+}
+
+.scene-legend > span::before {
+  content: "";
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-right: 0.35rem;
+  border: 1px solid #4c4a45;
+  border-radius: 3px;
+  vertical-align: -0.1rem;
+  background: #e4e6e6;
+}
+
+.scene-legend > span.heats::before {
+  background: #e2431c;
+}
+
+.scene-legend > span.cools::before {
+  background: #2b7fd6;
+}
+
+.scene-legend > span.on::before {
+  background: #f5b81c;
 }
 
 .scene-person {
@@ -1016,6 +1453,11 @@ h3 {
   .size-label {
     font-size: 26px;
     stroke-width: 6;
+  }
+
+  .object-name {
+    font-size: 20px;
+    stroke-width: 5;
   }
 
   .size-handle > circle,

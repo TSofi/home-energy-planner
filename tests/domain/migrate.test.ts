@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { roomArea, simulateDay } from "../../src/engine";
+import { fitRoom, roomArea, simulateDay } from "../../src/engine";
 import { exampleProject } from "../../src/domain/exampleHouse";
 import { migrateProject } from "../../src/domain/migrate";
 import { problemText } from "../../src/domain/problemText";
@@ -10,6 +10,8 @@ import { BACKUP_SUFFIX, STORAGE_KEY, createLocalStorageRepository } from "../../
 import v1 from "../fixtures/project-v1.json";
 // The version 2 example house with an extra basement.
 import v2 from "../fixtures/project-v2.json";
+// The version 3 example house, with gas heating, sunshine and people.
+import v3 from "../fixtures/project-v3.json";
 
 function storageWith(raw?: string) {
   const data = new Map<string, string>(raw === undefined ? [] : [[STORAGE_KEY, raw]]);
@@ -25,14 +27,14 @@ describe("houses saved by version 1", () => {
   it("import with everything the user entered, plus default heat values", () => {
     const result = projectFromJson(JSON.stringify(v1));
     if (!result.ok) throw new Error(result.errors.join("\n"));
-    expect(result.project.schemaVersion).toBe(3);
+    expect(result.project.schemaVersion).toBe(4);
     expect(result.project.tariff).toEqual(v1.tariff);
     expect(result.project.climate).toMatchObject({ coldestC: 0, warmestC: 8, groundC: 10 });
     result.project.house.floors.forEach((floor, f) =>
       floor.rooms.forEach((room, r) => {
         const old = v1.house.floors[f].rooms[r];
         expect(roomArea(room)).toBeCloseTo(old.areaM2, 10);
-        expect(room).toMatchObject({ id: old.id, name: old.name, ceilingHeightM: old.ceilingHeightM, appliances: old.appliances });
+        expect(room).toMatchObject({ id: old.id, name: old.name, ceilingHeightM: old.ceilingHeightM, appliances: old.appliances.map((a) => (a.type === "kettle" ? expect.objectContaining(a) : a)) });
         expect(room).toMatchObject({ insulation: "medium", targetTempC: 21 });
         expect(room.walls.map((w) => w.outside)).toEqual([true, true, false, false]);
       }),
@@ -46,8 +48,11 @@ describe("houses saved by version 1", () => {
     // Recorded from the version 1 engine.
     expect(day.totalKWh).toBeCloseTo(24.64025, 8);
     expect(day.dailyCost).toBeCloseTo(6.89927, 8);
-    expect(day.peakW).toBeCloseTo(5520.5, 8);
-    expect(day.peakMinute).toBe(435);
+    // The kettle now boils "3 times a day" instead of at fixed times, so only the rest has a comparable peak.
+    for (const a of result.project.house.floors.flatMap((f) => f.rooms).flatMap((r) => r.appliances)) if (a.type === "kettle") a.powerW = 0;
+    const rest = simulateDay(result.project);
+    expect(rest.peakW).toBeCloseTo(5520.5, 8);
+    expect(rest.peakMinute).toBe(435);
   });
 
   it("load from the browser, and the original is kept as a backup", async () => {
@@ -105,6 +110,51 @@ describe("houses saved by version 2", () => {
       expect(Math.abs(heat.maxC - maxC)).toBeLessThan(0.01);
       expect(Math.abs(heat.neededHeatW / neededW - 1)).toBeLessThan(0.005);
     }
+  });
+});
+
+describe("houses saved by version 3", () => {
+  const migrated = () => {
+    const result = projectFromJson(JSON.stringify(v3));
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    return result.project;
+  };
+
+  it("give the same results", () => {
+    const day = simulateDay(migrated());
+    // Recorded from the version 3 engine.
+    expect(Math.abs(day.totalKWh / 24.551203534904168 - 1)).toBeLessThan(0.001);
+    expect(Math.abs(day.dailyCost / 8.780237759631486 - 1)).toBeLessThan(0.001);
+    expect(Math.abs(day.fuels[0].kWh / 17.326370635075616 - 1)).toBeLessThan(0.005);
+    const recorded: Record<string, [number, number, number]> = {
+      "r-kitchen": [8.2846273094009, 22.595310524003917, 591.9304979127133],
+      "r-living": [5.24447634908345, 21.025745576859535, 1101.8189821631881],
+      "r-bath": [7.063022462253469, 23.735563513624268, 354.93557874762814],
+      "r-garage": [0.9734547235672606, 9.146192126066405, 260.9927476280834],
+      "r-bedroom": [4.642524320060111, 19, 333.84120967741933],
+      "r-kids": [4.399219005614604, 21.025475903911147, 367.9850322580645],
+    };
+    for (const { id, heat } of day.rooms) {
+      const [kWh, maxC, neededW] = recorded[id];
+      expect(Math.abs((heat.heatingKWh + heat.heatingFuelKWh) / kWh - 1)).toBeLessThan(0.01);
+      // The kettle now boils at other moments of the day.
+      expect(Math.abs(heat.maxC - maxC)).toBeLessThan(0.15);
+      expect(Math.abs(heat.neededHeatW / neededW - 1)).toBeLessThan(0.0001);
+    }
+  });
+
+  it("rooms get one door where there is a neighbour, kettles become 'times per day'", () => {
+    const rooms = migrated().house.floors.flatMap((f) => f.rooms);
+    for (const r of rooms) {
+      expect(r.walls.flatMap((w) => w.doors)).toHaveLength(r.walls.some((w) => !w.outside) ? 1 : 0);
+      expect(fitRoom(r)).toEqual(r);
+    }
+    expect(rooms[0].appliances.find((a) => a.type === "kettle")!.use).toEqual({ times: 3, minutes: 5 });
+  });
+
+  it("hours at the warmest temperature become clock times", () => {
+    const result = projectFromJson(JSON.stringify({ ...v3, climate: { ...v3.climate, warmHours: 9 } }));
+    expect(result.ok && result.project.climate).toMatchObject({ warmFrom: "10:30", warmTo: "19:30" });
   });
 });
 
