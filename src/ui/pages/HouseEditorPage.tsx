@@ -162,10 +162,10 @@ function ApplianceRow({ appliance, dispatch }: { appliance: Appliance; dispatch:
 
   return (
     <tr>
-      <td>
+      <td data-label="Appliance">
         <TextField label="Appliance name" hideLabel value={appliance.name} onChange={(name) => update({ name })} />
       </td>
-      <td>
+      <td data-label="Type">
         <select aria-label="Appliance type" value={appliance.type} onChange={(e) => update({ type: e.target.value as ApplianceType })}>
           {APPLIANCE_TYPES.map((t) => (
             <option key={t} value={t}>
@@ -174,10 +174,10 @@ function ApplianceRow({ appliance, dispatch }: { appliance: Appliance; dispatch:
           ))}
         </select>
       </td>
-      <td>
+      <td data-label="Power">
         <NumberField label="Power" hideLabel unit="W" value={appliance.powerW} min={0} step={10} onChange={(powerW) => update({ powerW })} />
       </td>
-      <td>
+      <td data-label="Standby">
         <NumberField
           label="Standby power"
           hideLabel
@@ -188,7 +188,7 @@ function ApplianceRow({ appliance, dispatch }: { appliance: Appliance; dispatch:
           onChange={(standbyW) => update({ standbyW })}
         />
       </td>
-      <td>
+      <td data-label="On during the day">
         <ScheduleEditor schedule={appliance.schedule} onChange={(schedule) => update({ schedule })} />
       </td>
       <td>

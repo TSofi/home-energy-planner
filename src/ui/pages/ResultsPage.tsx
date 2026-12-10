@@ -83,7 +83,8 @@ export function ResultsPage({ project }: { project: Project }) {
               {appliances.map((a) => (
                 <tr key={a.id}>
                   <td>
-                    {a.name} <span className="muted small">{TYPE_LABELS[a.type]}</span>
+                    {a.name}{" "}
+                    {TYPE_LABELS[a.type] !== a.name && <span className="muted small">{TYPE_LABELS[a.type]}</span>}
                   </td>
                   <td>{roomNames.get(a.roomId)}</td>
                   <td className="num">{formatHours(a.onMinutes)}</td>
