@@ -1,0 +1,649 @@
+:root {
+  color-scheme: light;
+  --bg: #f5f6f4;
+  --surface: #ffffff;
+  --surface-2: #f0f2ef;
+  --border: #dcdfdb;
+  --text: #1c1f1d;
+  --text-2: #5d635f;
+  --accent: #1f6f4a;
+  --accent-text: #ffffff;
+  --danger: #b3261e;
+  --warning: #8a5a00;
+  --series-1: #257de0;
+  --series-1-fill: rgba(37, 125, 224, 0.14);
+  --grid: #e6e8e5;
+  --radius: 10px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #121413;
+    --surface: #1b1e1c;
+    --surface-2: #232724;
+    --border: #343a36;
+    --text: #eceeec;
+    --text-2: #a1a7a3;
+    --accent: #4fb985;
+    --accent-text: #0d1f16;
+    --danger: #f2827a;
+    --warning: #e7b453;
+    --series-1: #338ced;
+    --series-1-fill: rgba(51, 140, 237, 0.2);
+    --grid: #2b302d;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-weight: 650;
+}
+
+h1 {
+  font-size: 1.25rem;
+}
+
+h2 {
+  font-size: 1.05rem;
+  margin-bottom: 0.75rem;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+input,
+select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.3rem 0.45rem;
+  min-width: 0;
+}
+
+input:focus-visible,
+select:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+}
+
+input[type="number"] {
+  width: 6.5rem;
+  text-align: right;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--text-2);
+}
+
+.small {
+  font-size: 0.85rem;
+}
+
+.warning {
+  color: var(--warning);
+}
+
+/* ---- Layout ---------------------------------------------------------- */
+
+.app {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+}
+
+.app-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.5rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  background: var(--surface-2);
+  padding: 0.25rem;
+  border-radius: var(--radius);
+}
+
+.tab {
+  border: 0;
+  background: transparent;
+  padding: 0.4rem 1rem;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.tab[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.file-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+  align-items: center;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+
+.card.narrow {
+  max-width: 32rem;
+}
+
+.empty {
+  color: var(--text-2);
+  font-style: italic;
+  margin: 0.5rem 0;
+}
+
+.loading {
+  padding: 2rem;
+  text-align: center;
+}
+
+.app-footer {
+  margin-top: 2rem;
+  text-align: center;
+}
+
+/* ---- Buttons --------------------------------------------------------- */
+
+.button {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  padding: 0.4rem 0.9rem;
+  border-radius: 7px;
+  cursor: pointer;
+  align-self: flex-start;
+  white-space: nowrap;
+}
+
+.button.secondary {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.button.danger {
+  background: transparent;
+  color: var(--danger);
+  border-color: transparent;
+}
+
+.button.danger:hover {
+  border-color: var(--danger);
+}
+
+.small-button {
+  padding: 0.2rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+.icon-button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0.15rem 0.35rem;
+  border-radius: 5px;
+}
+
+.icon-button:hover {
+  background: var(--surface-2);
+  color: var(--danger);
+}
+
+.link-button {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+.menu {
+  position: relative;
+}
+
+.menu summary {
+  list-style: none;
+}
+
+.menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.menu-items {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 10;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  min-width: 13rem;
+  padding: 0.25rem;
+}
+
+.menu-items button {
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.menu-items button:hover {
+  background: var(--surface-2);
+}
+
+.banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px;
+  margin-bottom: 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.banner.error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* ---- Fields ---------------------------------------------------------- */
+
+.field {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+
+.field input {
+  font-size: 0.95rem;
+  color: var(--text);
+}
+
+.field-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.unit {
+  color: var(--text-2);
+  font-size: 0.85rem;
+  min-width: 1.5rem;
+}
+
+.grow {
+  flex: 1 1 12rem;
+}
+
+.grow input {
+  width: 100%;
+}
+
+/* ---- House editor ---------------------------------------------------- */
+
+.house-name {
+  display: flex;
+  align-items: flex-end;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.house-name .field input {
+  width: 20rem;
+  max-width: 100%;
+}
+
+.floor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.floor-header,
+.room-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.floor-header input[type="number"] {
+  width: 4.5rem;
+}
+
+.rooms {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.room {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.room input,
+.room select {
+  background: var(--surface);
+}
+
+.volume {
+  padding-bottom: 0.35rem;
+}
+
+.appliances {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.appliances th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 0.8rem;
+  color: var(--text-2);
+  padding: 0 0.4rem 0.25rem;
+}
+
+.appliances td {
+  padding: 0.35rem 0.4rem;
+  border-top: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.appliances td input[type="text"]:not(.time-input) {
+  width: 11rem;
+}
+
+.appliances input[type="number"] {
+  width: 5.5rem;
+}
+
+.schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.range .warning {
+  flex-basis: 100%;
+}
+
+.time-input {
+  width: 4.2rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.add-appliance {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* ---- Results --------------------------------------------------------- */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+
+.stat {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.85rem 1rem;
+}
+
+.stat-label {
+  color: var(--text-2);
+  font-size: 0.85rem;
+}
+
+.stat-value {
+  font-size: 1.6rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart {
+  margin: 0;
+}
+
+.chart-title {
+  font-weight: 650;
+  margin-bottom: 0.5rem;
+}
+
+.chart-frame {
+  position: relative;
+}
+
+.chart svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.chart .grid {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+
+.chart .baseline {
+  stroke: var(--text-2);
+  stroke-width: 1;
+}
+
+.chart .axis-label {
+  fill: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart .area {
+  fill: var(--series-1-fill);
+}
+
+.chart .line {
+  fill: none;
+  stroke: var(--series-1);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.chart .crosshair {
+  stroke: var(--text-2);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart .marker {
+  fill: var(--series-1);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.tooltip {
+  position: absolute;
+  top: 0.5rem;
+  pointer-events: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.35rem 0.6rem;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tooltip-time {
+  color: var(--text-2);
+  font-size: 0.8rem;
+}
+
+.tooltip-value {
+  font-weight: 650;
+}
+
+details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.9rem;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table th,
+.data-table td {
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.data-table thead th {
+  font-weight: 500;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+
+.data-table tfoot th {
+  font-weight: 650;
+  border-bottom: 0;
+}
+
+.data-table .num {
+  text-align: right;
+}
+
+.data-table.compact {
+  max-width: 28rem;
+  margin-top: 0.5rem;
+}
+
+.data-table.compact td {
+  padding: 0.2rem 0.6rem;
+}
+
+@media (max-width: 760px) {
+  .file-actions {
+    margin-left: 0;
+  }
+  .appliances thead {
+    display: none;
+  }
+  .appliances tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    border-top: 1px solid var(--border);
+    padding: 0.4rem 0;
+  }
+  .appliances td {
+    border: 0;
+    padding: 0;
+  }
+  .data-table {
+    display: block;
+    overflow-x: auto;
+  }
+}
