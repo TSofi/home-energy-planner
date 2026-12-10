@@ -3,12 +3,23 @@
  * this is exactly what is stored and what an exported file contains.
  */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface Project {
   schemaVersion: typeof SCHEMA_VERSION;
   house: House;
   tariff: Tariff;
+  climate: Climate;
+}
+
+/** Temperatures outside the house, entered by the user, in °C. */
+export interface Climate {
+  /** Coldest outdoor temperature of the day (reached around 05:00). */
+  coldestC: number;
+  /** Warmest outdoor temperature of the day (reached around 15:00). */
+  warmestC: number;
+  /** Ground under the house; nearly constant over a day. */
+  groundC: number;
 }
 
 export interface House {
@@ -30,8 +41,16 @@ export interface Room {
   name: string;
   areaM2: number;
   ceilingHeightM: number;
+  insulation: InsulationLevel;
+  /** How many of the room's four walls face outdoors, 0-4. */
+  outsideWalls: number;
+  /** The temperature the user wants in this room; thermostats aim for it. */
+  targetTempC: number;
   appliances: Appliance[];
 }
+
+export const INSULATION_LEVELS = ["low", "medium", "high"] as const;
+export type InsulationLevel = (typeof INSULATION_LEVELS)[number];
 
 export const APPLIANCE_TYPES = [
   "kettle",
@@ -43,6 +62,8 @@ export const APPLIANCE_TYPES = [
   "tv",
   "lighting",
   "floor_heating",
+  "heater",
+  "garage_heater",
   "other",
 ] as const;
 
@@ -58,7 +79,17 @@ export interface Appliance {
   standbyW: number;
   /** When the appliance is on. Outside these ranges it draws standbyW. */
   schedule: TimeRange[];
+  /**
+   * Only for heating and cooling appliances. true: within its schedule it only
+   * runs as much as needed to hold the room's targetTempC. false or absent: it
+   * runs at full power for the whole schedule.
+   */
+  thermostat?: boolean;
+  /** Only for type "ac". Absent means "cool". */
+  acMode?: AcMode;
 }
+
+export type AcMode = "cool" | "heat";
 
 /**
  * A daily on-period, "HH:MM" to "HH:MM".
@@ -88,7 +119,10 @@ export interface ApplianceResult {
   type: ApplianceType;
   roomId: string;
   floorId: string;
-  /** Minutes per day the appliance is on (after merging overlapping ranges). */
+  /**
+   * Minutes per day at full power. With a thermostat this is the equivalent
+   * time: 24 h at half power counts as 12 h, so it can be a fraction.
+   */
   onMinutes: number;
   kWh: number;
   cost: number;
@@ -103,17 +137,41 @@ export interface RoomResult {
   floorName: string;
   kWh: number;
   cost: number;
+  heat: RoomHeatResult;
+}
+
+export interface RoomHeatResult {
+  targetTempC: number;
+  /** Room temperature at the end of each minute, 1440 values in °C. */
+  tempC: number[];
+  minC: number;
+  maxC: number;
+  /** Electricity used by this room's heating and cooling appliances. */
+  heatingKWh: number;
+  /** Heat needed to hold targetTempC at the coldest moment of the day, in watts. */
+  neededHeatW: number;
+  /** Heat all the room's heating appliances can give together, in watts. */
+  availableHeatW: number;
 }
 
 export interface DayResult {
   /** Total house power per minute of the day, 1440 values in watts. */
   totalW: number[];
+  /** Outdoor temperature per minute, 1440 values in °C. */
+  outsideC: number[];
   appliances: ApplianceResult[];
   rooms: RoomResult[];
   totalKWh: number;
+  /** Part of totalKWh used for heating and cooling rooms. */
+  heatingKWh: number;
   peakW: number;
   /** Minute of the day (0-1439) when peakW is first reached. */
   peakMinute: number;
+  /**
+   * Highest power if all thermostat heaters that are working in a minute switch
+   * on at the same moment. totalW uses their average, so this can be higher than peakW.
+   */
+  worstCasePeakW: number;
   dailyCost: number;
   monthlyCost: number;
   daysPerMonth: number;

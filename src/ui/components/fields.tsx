@@ -1,5 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { isValidTime } from "../../engine";
+import type { Term } from "../glossary";
+import { InfoTip } from "./InfoTip";
 
 /**
  * Inputs keep their own draft text, so the user can clear a field or type a
@@ -11,14 +13,17 @@ interface NumberFieldProps {
   value: number;
   onChange: (value: number) => void;
   min?: number;
+  max?: number;
   /** Value must be strictly greater than this. */
   above?: number;
   step?: number;
   unit?: string;
   hideLabel?: boolean;
+  /** Adds an "i" button that explains this word. */
+  info?: Term;
 }
 
-export function NumberField({ label, value, onChange, min, above, step = 1, unit, hideLabel }: NumberFieldProps) {
+export function NumberField({ label, value, onChange, min, max, above, step = 1, unit, hideLabel, info }: NumberFieldProps) {
   const id = useId();
   const [draft, setDraft] = useState(String(value));
 
@@ -26,18 +31,24 @@ export function NumberField({ label, value, onChange, min, above, step = 1, unit
     if (Number(draft) !== value) setDraft(String(value));
   }, [value]);
 
-  const parsed = Number(draft);
-  const valid =
-    draft.trim() !== "" &&
-    Number.isFinite(parsed) &&
-    (min === undefined || parsed >= min) &&
-    (above === undefined || parsed > above);
+  const isValid = (text: string) => {
+    const n = Number(text);
+    return (
+      text.trim() !== "" &&
+      Number.isFinite(n) &&
+      (min === undefined || n >= min) &&
+      (max === undefined || n <= max) &&
+      (above === undefined || n > above)
+    );
+  };
+  const valid = isValid(draft);
 
   return (
     <span className="field">
-      <label htmlFor={id} className={hideLabel ? "visually-hidden" : undefined}>
-        {label}
-      </label>
+      <span className={hideLabel ? "visually-hidden" : "label-row"}>
+        <label htmlFor={id}>{label}</label>
+        {info && <InfoTip term={info} />}
+      </span>
       <span className="field-input">
         <input
           id={id}
@@ -45,15 +56,13 @@ export function NumberField({ label, value, onChange, min, above, step = 1, unit
           inputMode="decimal"
           step={step}
           min={min ?? above}
+          max={max}
           value={draft}
           aria-invalid={!valid}
           onChange={(e) => {
             const text = e.target.value;
             setDraft(text);
-            const n = Number(text);
-            if (text.trim() !== "" && Number.isFinite(n) && (min === undefined || n >= min) && (above === undefined || n > above)) {
-              onChange(n);
-            }
+            if (isValid(text)) onChange(Number(text));
           }}
           onBlur={() => !valid && setDraft(String(value))}
         />

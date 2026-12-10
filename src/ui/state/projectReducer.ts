@@ -1,5 +1,8 @@
-import type { Appliance, ApplianceType, Floor, Project, Room } from "../../engine";
+import type { Appliance, ApplianceType, Climate, Floor, Project, Room } from "../../engine";
 import { newAppliance, newFloor, newRoom } from "../../domain/factories";
+
+/** The fields that describe how a room keeps its heat; they can be copied between rooms. */
+export type RoomHeatField = "insulation" | "outsideWalls" | "targetTempC";
 
 /** Every change the UI can make to a project. The reducer is pure and immutable. */
 export type ProjectAction =
@@ -9,12 +12,14 @@ export type ProjectAction =
   | { type: "updateFloor"; floorId: string; patch: Partial<Pick<Floor, "name" | "level">> }
   | { type: "deleteFloor"; floorId: string }
   | { type: "addRoom"; floorId: string }
-  | { type: "updateRoom"; roomId: string; patch: Partial<Pick<Room, "name" | "areaM2" | "ceilingHeightM">> }
+  | { type: "updateRoom"; roomId: string; patch: Partial<Omit<Room, "id" | "appliances">> }
+  | { type: "copyRoomHeat"; fromRoomId: string; toRoomIds: string[]; fields: RoomHeatField[] }
   | { type: "deleteRoom"; roomId: string }
   | { type: "addAppliance"; roomId: string; applianceType: ApplianceType }
   | { type: "updateAppliance"; applianceId: string; patch: Partial<Omit<Appliance, "id">> }
   | { type: "deleteAppliance"; applianceId: string }
-  | { type: "setPrice"; pricePerKWh: number };
+  | { type: "setPrice"; pricePerKWh: number }
+  | { type: "setClimate"; patch: Partial<Climate> };
 
 type House = Project["house"];
 
@@ -44,6 +49,12 @@ function updateHouse(house: House, action: ProjectAction): House {
       return mapFloors(house, (f) => (f.id === action.floorId ? { ...f, rooms: [...f.rooms, newRoom()] } : f));
     case "updateRoom":
       return mapRooms(house, (r) => (r.id === action.roomId ? { ...r, ...action.patch } : r));
+    case "copyRoomHeat": {
+      const from = house.floors.flatMap((f) => f.rooms).find((r) => r.id === action.fromRoomId);
+      if (!from) return house;
+      const patch = Object.fromEntries(action.fields.map((field) => [field, from[field]]));
+      return mapRooms(house, (r) => (action.toRoomIds.includes(r.id) ? { ...r, ...patch } : r));
+    }
     case "deleteRoom":
       return mapFloors(house, (f) => ({ ...f, rooms: f.rooms.filter((r) => r.id !== action.roomId) }));
 
@@ -67,6 +78,8 @@ export function projectReducer(project: Project, action: ProjectAction): Project
       return action.project;
     case "setPrice":
       return { ...project, tariff: { ...project.tariff, pricePerKWh: action.pricePerKWh } };
+    case "setClimate":
+      return { ...project, climate: { ...project.climate, ...action.patch } };
     default:
       return { ...project, house: updateHouse(project.house, action) };
   }

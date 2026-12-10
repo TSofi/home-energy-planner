@@ -1,8 +1,11 @@
 import { useState } from "react";
-import { APPLIANCE_TYPES, type Appliance, type ApplianceType, type Floor, type Project, type Room } from "../../engine";
+import { APPLIANCE_TYPES, isClimateAppliance, type AcMode, type Appliance, type ApplianceType, type Floor, type Project, type Room } from "../../engine";
 import { PRESETS, TYPE_LABELS } from "../../domain/presets";
+import { OUTDOOR_RANGE } from "../../domain/validate";
 import type { ProjectAction } from "../state/projectReducer";
 import { NumberField, TextField } from "../components/fields";
+import { InfoTip } from "../components/InfoTip";
+import { RoomHeatFields } from "../components/RoomHeatFields";
 import { ScheduleEditor } from "../components/ScheduleEditor";
 
 interface Props {
@@ -24,9 +27,11 @@ export function HouseEditorPage({ project, dispatch }: Props) {
         </span>
       </section>
 
+      <ClimateCard climate={project.climate} dispatch={dispatch} />
+
       {floors.length === 0 && <p className="empty">This house has no floors yet. Add one to start.</p>}
       {floors.map((floor) => (
-        <FloorCard key={floor.id} floor={floor} dispatch={dispatch} />
+        <FloorCard key={floor.id} floor={floor} floors={floors} dispatch={dispatch} />
       ))}
 
       <button type="button" className="button" onClick={() => dispatch({ type: "addFloor" })}>
@@ -36,12 +41,27 @@ export function HouseEditorPage({ project, dispatch }: Props) {
   );
 }
 
+function ClimateCard({ climate, dispatch }: { climate: Project["climate"]; dispatch: Props["dispatch"] }) {
+  const set = (patch: Partial<Project["climate"]>) => dispatch({ type: "setClimate", patch });
+  return (
+    <section className="card">
+      <h2>Temperatures outside</h2>
+      <div className="climate-fields">
+        <NumberField label="Coldest of the day" info="outdoorTemp" unit="°C" value={climate.coldestC} {...OUTDOOR_RANGE} onChange={(coldestC) => set({ coldestC })} />
+        <NumberField label="Warmest of the day" unit="°C" value={climate.warmestC} {...OUTDOOR_RANGE} onChange={(warmestC) => set({ warmestC })} />
+        <NumberField label="Ground" info="groundTemp" unit="°C" value={climate.groundC} {...OUTDOOR_RANGE} onChange={(groundC) => set({ groundC })} />
+      </div>
+      {climate.coldestC > climate.warmestC && <p className="warning small">The coldest temperature is higher than the warmest one.</p>}
+    </section>
+  );
+}
+
 function confirmDelete(what: string, name: string, children: number, childName: string): boolean {
   if (children === 0) return true;
   return window.confirm(`Delete ${what} "${name}" with its ${children} ${childName}?`);
 }
 
-function FloorCard({ floor, dispatch }: { floor: Floor; dispatch: Props["dispatch"] }) {
+function FloorCard({ floor, floors, dispatch }: { floor: Floor; floors: Floor[]; dispatch: Props["dispatch"] }) {
   return (
     <section className="card floor">
       <header className="floor-header">
@@ -53,6 +73,7 @@ function FloorCard({ floor, dispatch }: { floor: Floor; dispatch: Props["dispatc
         />
         <NumberField
           label="Level"
+          info="level"
           value={floor.level}
           step={1}
           onChange={(level) => dispatch({ type: "updateFloor", floorId: floor.id, patch: { level: Math.round(level) } })}
@@ -69,7 +90,7 @@ function FloorCard({ floor, dispatch }: { floor: Floor; dispatch: Props["dispatc
       {floor.rooms.length === 0 && <p className="empty">No rooms on this floor.</p>}
       <div className="rooms">
         {floor.rooms.map((room) => (
-          <RoomCard key={room.id} room={room} dispatch={dispatch} />
+          <RoomCard key={room.id} room={room} floors={floors} dispatch={dispatch} />
         ))}
       </div>
 
@@ -80,9 +101,9 @@ function FloorCard({ floor, dispatch }: { floor: Floor; dispatch: Props["dispatc
   );
 }
 
-function RoomCard({ room, dispatch }: { room: Room; dispatch: Props["dispatch"] }) {
+function RoomCard({ room, floors, dispatch }: { room: Room; floors: Floor[]; dispatch: Props["dispatch"] }) {
   const [presetType, setPresetType] = useState<ApplianceType>("kettle");
-  const updateRoom = (patch: Partial<Pick<Room, "name" | "areaM2" | "ceilingHeightM">>) =>
+  const updateRoom = (patch: Partial<Omit<Room, "id" | "appliances">>) =>
     dispatch({ type: "updateRoom", roomId: room.id, patch });
 
   return (
@@ -110,14 +131,20 @@ function RoomCard({ room, dispatch }: { room: Room; dispatch: Props["dispatch"] 
         </button>
       </header>
 
+      <RoomHeatFields room={room} floors={floors} dispatch={dispatch} />
+
       {room.appliances.length > 0 ? (
         <table className="appliances">
           <thead>
             <tr>
               <th>Appliance</th>
               <th>Type</th>
-              <th>Power</th>
-              <th>Standby</th>
+              <th>
+                Power <InfoTip term="power" />
+              </th>
+              <th>
+                Standby <InfoTip term="standby" />
+              </th>
               <th>On during the day</th>
               <th>
                 <span className="visually-hidden">Actions</span>
@@ -159,6 +186,8 @@ function RoomCard({ room, dispatch }: { room: Room; dispatch: Props["dispatch"] 
 
 function ApplianceRow({ appliance, dispatch }: { appliance: Appliance; dispatch: Props["dispatch"] }) {
   const update = (patch: Partial<Omit<Appliance, "id">>) => dispatch({ type: "updateAppliance", applianceId: appliance.id, patch });
+  const changeType = (type: ApplianceType) =>
+    update({ type, ...(isClimateAppliance(type) && appliance.thermostat === undefined && { thermostat: true }) });
 
   return (
     <tr>
@@ -166,13 +195,24 @@ function ApplianceRow({ appliance, dispatch }: { appliance: Appliance; dispatch:
         <TextField label="Appliance name" hideLabel value={appliance.name} onChange={(name) => update({ name })} />
       </td>
       <td data-label="Type">
-        <select aria-label="Appliance type" value={appliance.type} onChange={(e) => update({ type: e.target.value as ApplianceType })}>
+        <select aria-label="Appliance type" value={appliance.type} onChange={(e) => changeType(e.target.value as ApplianceType)}>
           {APPLIANCE_TYPES.map((t) => (
             <option key={t} value={t}>
               {TYPE_LABELS[t]}
             </option>
           ))}
         </select>
+        {appliance.type === "ac" && (
+          <select
+            aria-label="Air conditioner heats or cools"
+            className="ac-mode"
+            value={appliance.acMode ?? "cool"}
+            onChange={(e) => update({ acMode: e.target.value as AcMode })}
+          >
+            <option value="cool">cools the room</option>
+            <option value="heat">heats the room</option>
+          </select>
+        )}
       </td>
       <td data-label="Power">
         <NumberField label="Power" hideLabel unit="W" value={appliance.powerW} min={0} step={10} onChange={(powerW) => update({ powerW })} />
@@ -190,6 +230,15 @@ function ApplianceRow({ appliance, dispatch }: { appliance: Appliance; dispatch:
       </td>
       <td data-label="On during the day">
         <ScheduleEditor schedule={appliance.schedule} onChange={(schedule) => update({ schedule })} />
+        {isClimateAppliance(appliance.type) && (
+          <span className="thermostat">
+            <label className="check">
+              <input type="checkbox" checked={appliance.thermostat === true} onChange={(e) => update({ thermostat: e.target.checked })} />
+              Stops at the wanted temperature
+            </label>
+            <InfoTip term="thermostat" />
+          </span>
+        )}
       </td>
       <td>
         <button

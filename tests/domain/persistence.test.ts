@@ -17,12 +17,12 @@ function memoryStorage(): KeyValueStorage {
 }
 
 describe("example house and presets", () => {
-  it("the example house is a valid project with a plausible daily use", () => {
+  it("the example house is a valid project with a plausible use on a cold day", () => {
     const project = exampleProject();
     expect(validateProject(project).ok).toBe(true);
     const result = simulateDay(project);
-    expect(result.totalKWh).toBeGreaterThan(5);
-    expect(result.totalKWh).toBeLessThan(40);
+    expect(result.totalKWh).toBeGreaterThan(30);
+    expect(result.totalKWh).toBeLessThan(80);
   });
 
   it("every preset makes a valid appliance", () => {

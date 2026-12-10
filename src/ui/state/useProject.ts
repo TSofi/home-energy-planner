@@ -1,9 +1,19 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { exampleProject } from "../../domain/exampleHouse";
-import type { HouseRepository } from "../../storage/HouseRepository";
+import { problemText } from "../../domain/problemText";
+import type { Project } from "../../engine";
+import { InvalidProjectError, type HouseRepository } from "../../storage/HouseRepository";
 import { projectReducer, type ProjectAction } from "./projectReducer";
 
 export type LoadState = "loading" | "ready";
+
+function saveProblem(project: Project, error: unknown): string {
+  if (error instanceof InvalidProjectError) {
+    return `Your last changes are not saved yet. Please correct this first: ${problemText(project, error.errors[0])}.`;
+  }
+  const reason = error instanceof Error ? error.message : String(error);
+  return `Could not save in this browser: ${reason}. Export your house as JSON to keep it.`;
+}
 
 /**
  * Holds the project in memory, loads it from the repository on start
@@ -41,7 +51,7 @@ export function useProject(repository: HouseRepository) {
     repository
       .save(project)
       .then(() => setSaveError(null))
-      .catch((error: unknown) => setSaveError(error instanceof Error ? error.message : String(error)));
+      .catch((error: unknown) => setSaveError(saveProblem(project, error)));
   }, [project, state, repository]);
 
   return { project, dispatch: dispatch as (action: ProjectAction) => void, state, saveError };

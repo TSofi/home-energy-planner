@@ -1,6 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { formatTime, simulateDay, type Project } from "../../engine";
 import { TYPE_LABELS } from "../../domain/presets";
+import { HeatResults } from "../components/HeatResults";
+import { InfoTip } from "../components/InfoTip";
 import { LoadCurveChart } from "../components/LoadCurveChart";
 import { formatHours, formatKWh, formatMoney, formatPercent, formatWatts } from "../format";
 
@@ -22,20 +24,36 @@ export function ResultsPage({ project }: { project: Project }) {
   return (
     <div className="page">
       <section className="stats">
-        <Stat label="Energy per day" value={formatKWh(result.totalKWh)} />
+        <Stat
+          label="Energy per day"
+          info={<InfoTip term="kWh" />}
+          value={formatKWh(result.totalKWh)}
+          note={result.heatingKWh > 0 ? `${formatKWh(result.heatingKWh)} of it for heating and cooling` : undefined}
+        />
         <Stat label="Cost per day" value={formatMoney(result.dailyCost)} />
-        <Stat label={`Cost per month (${result.daysPerMonth} days)`} value={formatMoney(result.monthlyCost)} />
+        <Stat
+          label={`Cost per month (${result.daysPerMonth} days)`}
+          value={formatMoney(result.monthlyCost)}
+          note="if every day is like this one"
+        />
         <Stat
           label="Peak power"
+          info={<InfoTip term="peakPower" />}
           value={formatWatts(result.peakW)}
-          note={result.peakW > 0 ? `at ${formatTime(result.peakMinute)}` : undefined}
+          note={
+            result.peakW > 0
+              ? `at ${formatTime(result.peakMinute)}${
+                  result.worstCasePeakW > result.peakW + 1 ? `; up to ${formatWatts(result.worstCasePeakW)} if all heaters switch on together` : ""
+                }`
+              : undefined
+          }
         />
       </section>
 
       <section className="card">
         <LoadCurveChart totalW={result.totalW} />
         <p className="muted small">
-          Price {formatMoney(project.tariff.pricePerKWh)} per kWh. Every appliance is assumed to repeat the same schedule every day.
+          Price {formatMoney(project.tariff.pricePerKWh)} per kWh. Every day is assumed to be the same: schedules and weather.
         </p>
         <details>
           <summary>Hour-by-hour values</summary>
@@ -62,6 +80,8 @@ export function ResultsPage({ project }: { project: Project }) {
         </details>
       </section>
 
+      {result.rooms.length > 0 && <HeatResults project={project} result={result} />}
+
       <section className="card">
         <h2>Per appliance</h2>
         {appliances.length === 0 ? (
@@ -72,7 +92,9 @@ export function ResultsPage({ project }: { project: Project }) {
               <tr>
                 <th>Appliance</th>
                 <th>Room</th>
-                <th className="num">On per day</th>
+                <th className="num">
+                  On per day <InfoTip term="onPerDay" />
+                </th>
                 <th className="num">Energy per day</th>
                 <th className="num">Cost per day</th>
                 <th className="num">Cost per month</th>
@@ -143,10 +165,12 @@ export function ResultsPage({ project }: { project: Project }) {
   );
 }
 
-function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+function Stat({ label, value, note, info }: { label: string; value: string; note?: string; info?: ReactNode }) {
   return (
     <div className="stat">
-      <div className="stat-label">{label}</div>
+      <div className="stat-label">
+        {label} {info}
+      </div>
       <div className="stat-value">{value}</div>
       {note && <div className="muted small">{note}</div>}
     </div>

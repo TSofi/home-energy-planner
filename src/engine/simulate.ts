@@ -1,4 +1,7 @@
 import { DEFAULT_DAYS_PER_MONTH, energyCost, monthlyFromDaily, wattMinutesToKWh } from "./cost";
+import { outdoorCurve } from "./climate";
+import { availableHeatW, heatDemandW, simulateHeatDay } from "./heat";
+import { isClimateAppliance } from "./heatSources";
 import { MINUTES_PER_DAY, scheduleMask } from "./time";
 import type { Appliance, ApplianceResult, DayResult, Project, RoomResult } from "./types";
 
@@ -9,9 +12,11 @@ export interface SimulationOptions {
 
 /**
  * Power of one appliance for every minute of the day, in watts:
- * powerW while its schedule says on, standbyW otherwise.
+ * powerW while its schedule says on, standbyW otherwise. With a thermostat,
+ * `duty` says for each minute which share of the time (0-1) it is really on.
  */
-export function applianceProfile(appliance: Appliance): number[] {
+export function applianceProfile(appliance: Appliance, duty?: readonly number[]): number[] {
+  if (duty) return duty.map((share) => share * appliance.powerW + (1 - share) * appliance.standbyW);
   const mask = scheduleMask(appliance.schedule);
   const profile = new Array<number>(MINUTES_PER_DAY);
   for (let minute = 0; minute < MINUTES_PER_DAY; minute++) {
@@ -41,20 +46,33 @@ export function sumSeries(series: readonly (readonly number[])[]): number[] {
  * per appliance, per room and for the whole house. Pure: no I/O, no UI.
  */
 export function simulateDay(project: Project, options: SimulationOptions = {}): DayResult {
-  const { tariff, house } = project;
+  const { tariff, house, climate } = project;
   const daysPerMonth = options.daysPerMonth ?? DEFAULT_DAYS_PER_MONTH;
 
   const appliances: ApplianceResult[] = [];
   const rooms: RoomResult[] = [];
 
+  // Room temperatures come first: they decide how much thermostat heaters run.
+  const outsideC = outdoorCurve(climate);
+  const heatDay = simulateHeatDay(house, outsideC, climate.groundC);
+  const demand = heatDemandW(house, Math.min(...outsideC), climate.groundC);
+  const worstCaseW = new Array<number>(MINUTES_PER_DAY).fill(0);
+  let heatingKWh = 0;
+
   for (const floor of house.floors) {
     for (const room of floor.rooms) {
       let roomKWh = 0;
+      let roomHeatingKWh = 0;
       for (const appliance of room.appliances) {
-        const profileW = applianceProfile(appliance);
+        const duty = heatDay.duty.get(appliance.id);
+        const profileW = applianceProfile(appliance, duty);
         const kWh = profileEnergyKWh(profileW);
-        const onMinutes = scheduleMask(appliance.schedule).reduce((sum, on) => sum + on, 0);
+        const onMinutes = (duty ?? Array.from(scheduleMask(appliance.schedule))).reduce((sum, on) => sum + on, 0);
         roomKWh += kWh;
+        if (isClimateAppliance(appliance.type)) roomHeatingKWh += kWh;
+        profileW.forEach((watts, minute) => {
+          worstCaseW[minute] += duty && duty[minute] > 0 ? appliance.powerW : watts;
+        });
         appliances.push({
           id: appliance.id,
           name: appliance.name,
@@ -67,6 +85,8 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
           profileW,
         });
       }
+      heatingKWh += roomHeatingKWh;
+      const tempC = heatDay.tempC.get(room.id)!;
       rooms.push({
         id: room.id,
         name: room.name,
@@ -74,6 +94,15 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
         floorName: floor.name,
         kWh: roomKWh,
         cost: energyCost(roomKWh, tariff),
+        heat: {
+          targetTempC: room.targetTempC,
+          tempC,
+          minC: Math.min(...tempC),
+          maxC: Math.max(...tempC),
+          heatingKWh: roomHeatingKWh,
+          neededHeatW: demand.get(room.id)!,
+          availableHeatW: availableHeatW(room),
+        },
       });
     }
   }
@@ -95,11 +124,14 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
 
   return {
     totalW,
+    outsideC,
     appliances,
     rooms,
     totalKWh,
+    heatingKWh,
     peakW,
     peakMinute,
+    worstCasePeakW: Math.max(...worstCaseW),
     dailyCost,
     monthlyCost: monthlyFromDaily(dailyCost, daysPerMonth),
     daysPerMonth,

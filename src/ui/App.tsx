@@ -3,6 +3,7 @@ import { exampleProject } from "../domain/exampleHouse";
 import { newProject } from "../domain/factories";
 import type { HouseRepository } from "../storage/HouseRepository";
 import { exportFileName, projectFromJson, projectToJson } from "../storage/jsonTransfer";
+import { AdminPanel, adminEnabled } from "./components/AdminPanel";
 import { HouseEditorPage } from "./pages/HouseEditorPage";
 import { ResultsPage } from "./pages/ResultsPage";
 import { TariffPage } from "./pages/TariffPage";
@@ -85,7 +86,7 @@ export function App({ repository }: { repository: HouseRepository }) {
               e.target.value = "";
             }}
           />
-          <details className="menu">
+          <details className="menu" onClick={(e) => (e.target as Element).closest(".menu-items") && e.currentTarget.removeAttribute("open")}>
             <summary className="button secondary">More</summary>
             <div className="menu-items">
               <button type="button" onClick={() => replaceWith(exampleProject(), "the example house")}>
@@ -109,9 +110,11 @@ export function App({ repository }: { repository: HouseRepository }) {
       )}
       {saveError && (
         <div className="banner error" role="alert">
-          Could not save in this browser: {saveError}. Export your house as JSON to keep it.
+          {saveError}
         </div>
       )}
+
+      {adminEnabled() && <AdminPanel project={project} onReplace={(next) => dispatch({ type: "replace", project: next })} />}
 
       <main>
         {tab === "house" && <HouseEditorPage project={project} dispatch={dispatch} />}

@@ -8,6 +8,15 @@ import type { Project } from "../engine";
 export interface HouseRepository {
   /** The saved project, or null when nothing (valid) is saved yet. */
   load(): Promise<Project | null>;
+  /** Rejects with InvalidProjectError when load() would not accept the project. */
   save(project: Project): Promise<void>;
   clear(): Promise<void>;
+}
+
+/** Thrown by save() when the project is unfinished, e.g. a room without a name. The last good save is kept. */
+export class InvalidProjectError extends Error {
+  constructor(readonly errors: string[]) {
+    super(errors.join("; "));
+    this.name = "InvalidProjectError";
+  }
 }

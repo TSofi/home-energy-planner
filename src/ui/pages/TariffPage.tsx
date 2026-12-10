@@ -15,6 +15,7 @@ export function TariffPage({ project, dispatch }: Props) {
         <p className="muted">A flat price: every kWh costs the same, at any time of day.</p>
         <NumberField
           label="Price per kWh"
+          info="kWh"
           unit={project.tariff.currency}
           value={project.tariff.pricePerKWh}
           min={0}

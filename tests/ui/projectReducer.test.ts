@@ -42,4 +42,25 @@ describe("projectReducer", () => {
     const renamed = projectReducer(priced, { type: "updateRoom", roomId: "r-bath", patch: { areaM2: 7.5 } });
     expect(renamed.house.floors[0].rooms[2].areaM2).toBe(7.5);
   });
+
+  it("copies only the chosen heat fields to only the chosen rooms", () => {
+    const before = exampleProject();
+    const after = projectReducer(before, {
+      type: "copyRoomHeat",
+      fromRoomId: "r-garage",
+      toRoomIds: ["r-kitchen", "r-bedroom"],
+      fields: ["insulation", "targetTempC"],
+    });
+    const rooms = (p: typeof before) => new Map(p.house.floors.flatMap((f) => f.rooms).map((r) => [r.id, r]));
+    const [old, now] = [rooms(before), rooms(after)];
+    for (const id of ["r-kitchen", "r-bedroom"]) {
+      expect(now.get(id)).toEqual({ ...old.get(id)!, insulation: "low", targetTempC: 7 });
+    }
+    for (const id of ["r-garage", "r-bath", "r-living", "r-kids"]) expect(now.get(id)).toEqual(old.get(id));
+  });
+
+  it("sets outdoor temperatures one at a time", () => {
+    const p = projectReducer(exampleProject(), { type: "setClimate", patch: { coldestC: -12 } });
+    expect(p.climate).toEqual({ coldestC: -12, warmestC: 6, groundC: 10 });
+  });
 });

@@ -1,4 +1,4 @@
-import type { ApplianceType, TimeRange } from "../engine";
+import type { AcMode, ApplianceType, TimeRange } from "../engine";
 
 export interface AppliancePreset {
   type: ApplianceType;
@@ -6,6 +6,8 @@ export interface AppliancePreset {
   powerW: number;
   standbyW: number;
   schedule: TimeRange[];
+  thermostat?: boolean;
+  acMode?: AcMode;
 }
 
 /**
@@ -44,6 +46,8 @@ export const PRESETS: readonly AppliancePreset[] = [
     powerW: 1200,
     standbyW: 2,
     schedule: [{ start: "13:00", end: "17:00" }],
+    thermostat: true,
+    acMode: "cool",
   },
   {
     type: "stove",
@@ -81,10 +85,24 @@ export const PRESETS: readonly AppliancePreset[] = [
     label: "Electric floor heating",
     powerW: 1000,
     standbyW: 0,
-    schedule: [
-      { start: "05:00", end: "08:00" },
-      { start: "22:00", end: "01:00" },
-    ],
+    schedule: [{ start: "00:00", end: "24:00" }],
+    thermostat: true,
+  },
+  {
+    type: "heater",
+    label: "Electric radiator",
+    powerW: 1500,
+    standbyW: 0,
+    schedule: [{ start: "00:00", end: "24:00" }],
+    thermostat: true,
+  },
+  {
+    type: "garage_heater",
+    label: "Garage heater",
+    powerW: 2000,
+    standbyW: 0,
+    schedule: [{ start: "00:00", end: "24:00" }],
+    thermostat: true,
   },
   {
     type: "other",
@@ -105,6 +123,8 @@ export const TYPE_LABELS: Record<ApplianceType, string> = {
   tv: "TV",
   lighting: "Lights",
   floor_heating: "Floor heating",
+  heater: "Electric radiator",
+  garage_heater: "Garage heater",
   other: "Other",
 };
 

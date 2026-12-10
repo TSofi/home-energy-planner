@@ -1,4 +1,5 @@
 import type { Project } from "../engine";
+import { migrateProject } from "../domain/migrate";
 import { validateProject, type ValidationResult } from "../domain/validate";
 
 /** The project as pretty-printed JSON, ready to save as a file. */
@@ -6,7 +7,7 @@ export function projectToJson(project: Project): string {
   return JSON.stringify(project, null, 2);
 }
 
-/** Parses and validates the text of an imported file. */
+/** Parses and validates the text of an imported file. Files from older versions are converted. */
 export function projectFromJson(text: string): ValidationResult {
   let data: unknown;
   try {
@@ -14,7 +15,7 @@ export function projectFromJson(text: string): ValidationResult {
   } catch {
     return { ok: false, errors: ["the file is not valid JSON"] };
   }
-  return validateProject(data);
+  return validateProject(migrateProject(data));
 }
 
 /** A file name such as "example-family-house.json". */

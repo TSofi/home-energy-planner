@@ -59,9 +59,10 @@ describe("standby power", () => {
 describe("empty house", () => {
   it("a house without floors uses nothing and costs nothing", () => {
     const empty: Project = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       house: { id: "h", name: "Empty", floors: [] },
       tariff: { pricePerKWh: 0.3, currency: "EUR" },
+      climate: { coldestC: 0, warmestC: 8, groundC: 10 },
     };
     const result = simulateDay(empty);
     expect(result.totalKWh).toBe(0);
