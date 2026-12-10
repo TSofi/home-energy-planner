@@ -15,14 +15,17 @@ export function adminEnabled(): boolean {
 interface Props {
   project: Project;
   onReplace: (project: Project) => void;
+  /** Shows a random house next to the houses of the user. */
+  onRandom: (project: Project) => void;
 }
 
-export function AdminPanel({ project, onReplace }: Props) {
+export function AdminPanel({ project, onReplace, onRandom }: Props) {
   const [scenario, setScenario] = useState<Scenario>("winter");
   const [history, setHistory] = useState<Project[]>([]);
-  const apply = (make: (scenario: Scenario, seed: number) => Project) => {
+  const seed = () => 1 + Math.floor(Math.random() * 9999);
+  const fill = () => {
     setHistory([...history, project]);
-    onReplace(make(scenario, 1 + Math.floor(Math.random() * 9999)));
+    onReplace(fillTestData(project, scenario, seed()));
   };
 
   return (
@@ -38,10 +41,10 @@ export function AdminPanel({ project, onReplace }: Props) {
           ))}
         </select>
       </label>
-      <button type="button" className="button secondary" onClick={() => apply((s, seed) => fillTestData(project, s, seed))}>
+      <button type="button" className="button secondary" onClick={fill}>
         Fill this house with test data
       </button>
-      <button type="button" className="button secondary" onClick={() => apply(randomHouse)}>
+      <button type="button" className="button secondary" onClick={() => onRandom(randomHouse(scenario, seed()))}>
         New random house
       </button>
       {history.length > 0 && (

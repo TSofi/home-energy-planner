@@ -23,15 +23,21 @@ What it does today:
 - **"i" buttons** next to less common words, with a simple explanation.
 - **Tariff**: one flat price per kWh of electricity, in EUR.
 - **Simulation**: one day, minute by minute (1440 steps).
+- **Solar panels**: "Find the best place" compares the roof sides, garden and wall of the house by
+  direction, slope and space, for the year, a season or the entered weather.
+- **Advice**: judges comfort, heat loss and costs, names the reason when a room is too hot, and lists
+  improvements with how it is now. Every idea is simulated in
+  a copy of the house, so its saving is calculated; "Try it" puts it into the house and can be undone.
 - **Results**: 24-hour load curve, kWh and cost per appliance and per room, daily and
   monthly (30-day) estimate, peak power, room temperatures over the day, and how fast each
   room cools down if all heating stops.
-- **Persistence**: saved automatically in the browser; export / import as a JSON file.
+- **Several houses** are saved automatically in the browser, next to each other: click the house name
+  to switch, add, copy or delete. A house can also be saved as a JSON file and opened again.
 - An **example house** with made-up data loads on first start; a glamping site without electricity
-  is in the "More" menu.
+  can be added as another house.
 
-Not built yet (planned): different days and regions, opening windows on cool nights, selling solar
-power, automation rules, scenario comparison. See [Extending](#extending) for where they fit.
+Not built yet (planned): different days and regions, opening windows on cool nights,
+automation rules, scenario comparison. See [Extending](#extending) for where they fit.
 
 ## Requirements
 
@@ -65,6 +71,7 @@ src/
     geometry.ts            shapes of rooms, walls, roof sides, windows and doors
     usage.ts               when an object runs: clock times or "times a day"
     pool.ts                heat of a swimming pool
+    stove.ts               heat of a wood stove from kilos of wood; days with and without a fire
     applianceHeat.ts       how much heat appliances and people give to a room
     fuels.ts               units, energy and cost of heat sources
     thermalNetwork.ts      insulation values; the house as connected heat stores
@@ -73,6 +80,14 @@ src/
     simulate.ts            simulateDay(project) -> DayResult
     index.ts               public API of the engine
   domain/
+    advice.ts              judgement of a house and improvements that are tried out
+    comfort.ts             whether a room is comfortable, and why not
+    pools.ts               puts a pool outside, into a room or into a new pool room
+    simulateHouse.ts       the simulation as the app uses it, with the places of objects
+    placement.ts           where objects stand in a room
+    placeEffects.ts        what the place of a radiator or fridge changes
+    solarPlaces.ts         the best direction, slope and place for solar panels
+    labels.ts              names of choices shown to the user
     catalog.ts             all objects that can be added, with typical values and sizes
     exampleHouse.ts        the example house loaded on first start
     factories.ts           newFloor(), newRoom(), newAppliance(), newProject()
@@ -84,18 +99,19 @@ src/
     validate.ts            checks unknown data (imports, saved data) is a valid Project
     ids.ts                 id generation
   storage/
-    HouseRepository.ts     interface: load / save / clear (async)
+    HouseRepository.ts     interface: list / load / save / open / remove (async)
     localStorageRepository.ts  the browser implementation
     jsonTransfer.ts        JSON export / import
   ui/
     App.tsx                header, tabs, import / export
     state/projectReducer.ts  every edit as a typed action, pure and immutable
-    state/useProject.ts    loads on start, saves after every change
+    state/useHouses.ts     the open house and the list of houses; saves after every change
+    simulation/            calculates in a background worker, so the page never freezes
     pages/                 HouseEditorPage, RoomPage, TariffPage, ResultsPage
     room3d.ts              geometry of the 3D view: projection, dragging, sunlit spots
-    placement.ts           where objects stand in the 3D view
+    openings.ts            free places for new windows and doors
     components/            input fields, ScheduleEditor, RoomScene (3D view), ObjectFields,
-                           AddObjectDialog, EnergyCard, WeatherCard, InfoTip, AdminPanel, HeatResults, LoadCurveChart and TemperatureChart (plain SVG)
+                           AddObjectDialog, TimesField, EnergyCard, WeatherCard, PoolCard, AdvicePanel, InfoTip, AdminPanel, HeatResults, LoadCurveChart and TemperatureChart (plain SVG)
     glossary.ts            texts of the "i" buttons
     format.ts              number / money formatting
     styles.css
@@ -115,14 +131,16 @@ hand-written SVG, so there is no chart library.
 A project is a plain JSON object. This is exactly what is saved and exported.
 
 ```ts
-interface Project   { schemaVersion: 4; house: House; tariff: Tariff; climate: Climate; options: ModelOptions }
+interface Project   { schemaVersion: 6; house: House; tariff: Tariff; climate: Climate; options: ModelOptions }
 interface ModelOptions { sun: boolean; people: boolean }          // counted in the rooms or not
 interface Climate   { coldestC: number; warmestC: number; warmFrom: string; warmTo: string;  // "HH:MM"
                       sunshineHours: number; season: "winter" | "spring" | "summer"; groundC: number }
 interface House     { id: string; name: string; topFaces: Compass; electricity: ElectricitySupply;
-                      heatSources: HeatSource[]; floors: Floor[]; garden: Appliance[] }
+                      heatSources: HeatSource[]; smartHeating: { setbackC: number } | null;
+                      floors: Floor[]; garden: Appliance[] }
 interface ElectricitySupply { grid: boolean; solar: SolarPanels | null }
-interface SolarPanels { peakKW: number; faces: Compass; tiltDeg: number; batteryKWh: number }
+interface SolarPanels { peakKW: number; faces: Compass; tiltDeg: number; batteryKWh: number;
+                      sellPrice: number | null }                      // null = not sold
 interface HeatSource { kind: HeatSourceKind; pricePerUnit: number; unit: string; efficiency: number }
 interface Floor     { id: string; name: string; level: number; rooms: Room[] }   // level 0 = ground floor
 interface Room      { id: string; name: string; shape: RoomShape; lengthM: number; widthM: number;
@@ -135,14 +153,17 @@ interface Wall      { outside: boolean; windows: RoomWindow[]; doors: Door[] }
 interface RoomWindow { id: string; widthCm: number; heightCm: number; fromLeftCm: number; sillCm: number;  // seen from inside
                       glass: "single" | "double_old" | "double" | "triple"; shade: "none" | "inside" | "outside" }
 interface Door      { id: string; kind: "inside" | "front" | "front_old" | "garage" | "garage_insulated";
-                      widthCm: number; heightCm: number; fromLeftCm: number }
+                      widthCm: number; heightCm: number; fromLeftCm: number;
+                      leadsTo?: string; open?: boolean }               // inside doors: room behind it, usually open
 interface People    { adults: number; children: number; schedule: TimeRange[] }
 interface Appliance { id: string; name: string; type: ApplianceType; powerW: number; standbyW: number; schedule: TimeRange[];
                       use?: { times: number; minutes: number };        // instead of the schedule
                       thermostat?: boolean; acMode?: "cool" | "heat";  // heating / cooling only
                       source?: HeatSourceKind | "solar";               // absent = electricity of the house
                       heatShare?: number;                              // own objects: share that warms the room
-                      place?: { x: number; y: number; turnDeg: number }; pool?: Pool }
+                      place?: { x: number; y: number; turnDeg: number };
+                      pool?: Pool; fire?: Fire }                       // pool / wood stove only
+interface Fire      { start: string; hours: number; woodKg: number; daysPerWeek: number }
 interface Pool      { lengthM: number; widthM: number; depthM: number; waterC: number; cover: boolean;
                       swimming: TimeRange[]; pumpW: number }
 interface TimeRange { start: string; end: string }   // "HH:MM"
@@ -165,6 +186,8 @@ Schedule rules:
 
 Simulation rules:
 
+- The hours at the warmest temperature (`warmFrom`, `warmTo`) are set from the season and the
+  temperature when the user changes one of them; 35 °C and more stays from 10:30 to 19:30.
 - Things used "so many times a day" are spread between 07:00 and 22:00, each at its own moments.
 - For each minute an appliance draws `powerW` if a range covers that minute, otherwise `standbyW`.
   With a thermostat it draws the share of `powerW` that the room needs in that minute.
@@ -175,7 +198,8 @@ Simulation rules:
 - Electricity comes from the solar panels first, then from the battery, then from the grid. "Solar
   panels only" objects come first in line and never use the grid. Without a grid, lamps, fridge and
   cooking are served before heating; when there is too little, everything gets less.
-- Cost = electricity from the grid × price per kWh, plus fuel × its price. Monthly estimate = daily cost × 30.
+- Cost = electricity from the grid × price per kWh, plus fuel × its price, minus sold solar power. Monthly estimate = daily cost × 30. When stoves are not lit every day, days with
+  and without a fire are simulated and averaged; the shown day is one with a fire.
 - Appliances that cycle on and off by themselves (fridge, washing machine) use an
   average power in the presets.
 
@@ -234,8 +258,18 @@ C · dT/dt = Σ G · (T_other − T) + heating
   sunlight scaled by the hours of sunshine, through the windows (70 % of a window is glass) and
   as heat on walls and roof. Curtains inside let 60 % of it in, shutters outside 15 %. They close
   when the room gets warmer than wanted or it is hot outside.
-- **Solar panels**: sunlight on the tilted panels × their power × 80 % for losses. A battery loses
+- **Smart heating control**: while nobody is in a room (from its people and times) the wanted
+  temperature is lower; heating starts 2 hours early. All heaters except fires stop in time.
+- **Open doors** between rooms pass 60 W per m² of door and degree, about 100 W per degree for a whole
+  door. A door without a chosen room, or a closed one, changes nothing.
+- **Places**: a radiator at an outside wall loses the heat that its 25 °C warmer back sends through the
+  wall or window. A fridge uses 5 % more for every degree of warm air from a stove, oven or radiator
+  nearby (full effect up to 15 cm, none from 80 cm).
+- **Solar panels**: sunlight on the tilted panels × their power × 86 % for losses, minus 0.4 % for every
+  degree the panel is warmer than 25 °C. A battery loses
   5 % when charging and 5 % when giving the energy back.
+- **Wood stove**: 4.1 kWh per kg of wood (pellets 4.8) × efficiency, spread evenly over the hours it
+  burns. It has no thermostat.
 - **Swimming pool**: the water loses heat to the air (8 W per m² and degree in a room, 20 outdoors),
   to the ground and by evaporation. A cover stops 92 % of the evaporation.
 - **Thermostats** are calculated as running at partial power, the average of a real one
@@ -244,9 +278,9 @@ C · dT/dt = Σ G · (T_other − T) + heating
   estimate is not distorted by a starting temperature.
 
 Simplifications: the app has no floor plan, so inside walls are shared among all rooms of a floor,
-and doors between rooms do not change the result. Shade from trees or other houses, opening windows
-on a cool summer night, the small electricity a gas boiler needs, and selling solar power are not
-included. Where objects stand in the 3D view does not change the calculation.
+and doors between rooms matter only when the user says which room is behind them. Shade from trees or other houses, opening windows
+on a cool summer night, and the small electricity a gas boiler needs are not included. Objects the user has not moved
+stand where the app found space.
 
 ## Admin panel
 
@@ -259,7 +293,7 @@ it. This is not a login: anyone who knows the address can open it.
 
 ## Persistence: why localStorage
 
-The project is saved in the browser's `localStorage`, not in SQLite behind a Node server:
+The houses are saved in the browser's `localStorage`, not in SQLite behind a Node server:
 
 - **Installs anywhere.** SQLite from Node needs either a native module (`better-sqlite3`
   downloads prebuilt binaries or needs C++ build tools — fragile behind a basic npm mirror)
@@ -268,13 +302,14 @@ The project is saved in the browser's `localStorage`, not in SQLite behind a Nod
 - **Easy to replace.** The UI only uses the `HouseRepository` interface (async on purpose).
   A server or SQLite backend is one new class implementing it, chosen in `src/main.tsx`.
 
-Limits: data lives in one browser on one computer. Use **Export JSON** to back it up or
-move it, and **Import JSON** to load it (the file is validated first).
+Limits: data lives in one browser on one computer. Use **File > Save this house as a file**
+to back it up or move it, and **Open a house from a file** to load it (the file is validated first).
 
-Data from older versions is converted when it is loaded or imported (`domain/migrate.ts`).
-Saved data that was converted or could not be read is kept under
-`home-energy-planner/project/backup`. An unfinished edit, such as a room without a name, is
-not saved until it is corrected, so it cannot replace the last good save.
+Every house has its own entry, so a problem with one never touches the others. The single house of
+earlier versions is taken over into the list; its old entry `home-energy-planner/project` is left as
+it was. Data from older versions is converted when it is loaded (`domain/migrate.ts`), and the original
+is kept under the same key with `/backup`. An unfinished edit, such as a room without a name, is not
+saved until it is corrected, so it cannot replace the last good save.
 
 ## Extending
 

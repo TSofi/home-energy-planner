@@ -15,9 +15,10 @@ import {
   type Project,
   type Room,
 } from "../../engine";
-import { newHeatSource } from "../../domain/defaults";
+import { newHeatSource, usualWarmTimes } from "../../domain/defaults";
 import { newAppliance, newRoom } from "../../domain/factories";
 import { addMissingRadiators } from "../../domain/heating";
+import { addPool, fittedFor, type PoolPlace } from "../../domain/pools";
 import { newId } from "../../domain/ids";
 
 /** The fields that describe how a room keeps its heat; they can be copied between rooms. */
@@ -30,6 +31,7 @@ export type ProjectAction =
   | { type: "setTopFaces"; topFaces: Compass }
   /** Without solar panels, appliances that used only them run on the electricity of the house. */
   | { type: "setElectricity"; patch: Partial<ElectricitySupply> }
+  | { type: "setSmartHeating"; smartHeating: House["smartHeating"] }
   | { type: "addHeatSource"; kind: HeatSourceKind }
   | { type: "updateHeatSource"; kind: HeatSourceKind; patch: Partial<Omit<HeatSource, "kind">> }
   /** Appliances that used it run on electricity afterwards. */
@@ -47,9 +49,12 @@ export type ProjectAction =
   | { type: "deleteRoom"; roomId: string }
   /** roomId null = the garden. A fuel the appliance needs is added to the house. */
   | { type: "addAppliance"; roomId: string | null; appliance: Appliance }
+  /** In the garden, in a room, or in a new pool room. */
+  | { type: "addPool"; place: PoolPlace }
   | { type: "updateAppliance"; applianceId: string; patch: Partial<Omit<Appliance, "id">> }
   | { type: "deleteAppliance"; applianceId: string }
   | { type: "setPrice"; pricePerKWh: number }
+  /** The hours around the warmest moment follow from the season and the temperature. */
   | { type: "setClimate"; patch: Partial<Climate> }
   | { type: "setOptions"; patch: Partial<ModelOptions> };
 
@@ -65,6 +70,22 @@ const mapAppliances = (house: House, fn: (appliance: Appliance) => Appliance): H
   ...mapRooms(house, (room) => ({ ...room, appliances: room.appliances.map(fn) })),
   garden: house.garden.map(fn),
 });
+
+/** Doors that led to a room that is gone lead nowhere in particular again. */
+function withoutDoorsTo(house: House): House {
+  const ids = new Set(house.floors.flatMap((f) => f.rooms).map((r) => r.id));
+  return mapRooms(house, (room) => ({
+    ...room,
+    walls: room.walls.map((w) => ({
+      ...w,
+      doors: w.doors.map((d) => {
+        if (d.leadsTo === undefined || ids.has(d.leadsTo)) return d;
+        const { leadsTo: _, open: __, ...rest } = d;
+        return rest;
+      }),
+    })),
+  }));
+}
 
 const withSource = (house: House, kind: HeatSourceKind): House =>
   house.heatSources.some((s) => s.kind === kind) ? house : { ...house, heatSources: [...house.heatSources, newHeatSource(kind)] };
@@ -84,6 +105,8 @@ function withValidSource(a: Appliance, house: House): Appliance {
 /** Heating that serves the whole house; new radiators are connected to it. */
 const CENTRAL: readonly HeatSourceKind[] = ["gas", "oil", "pellets", "district", "heat_pump"];
 
+const centralSource = (house: House) => house.heatSources.find((s) => CENTRAL.includes(s.kind))?.kind;
+
 /** A new object that already runs on what fits best to the house. */
 export function newApplianceFor(house: House, type: ApplianceType): Appliance {
   const appliance = newAppliance(type);
@@ -93,7 +116,7 @@ export function newApplianceFor(house: House, type: ApplianceType): Appliance {
       : type === "gas_heater"
         ? "bottled_gas"
         : type === "heater" || type === "floor_heating"
-          ? house.heatSources.find((s) => CENTRAL.includes(s.kind))?.kind
+          ? centralSource(house)
           : undefined;
   return source ? { ...appliance, source } : appliance;
 }
@@ -109,6 +132,8 @@ function updateHouse(house: House, action: ProjectAction): House {
       const next = { ...house, electricity: { ...house.electricity, ...action.patch } };
       return next.electricity.solar ? next : mapAppliances(next, (a) => (a.source === "solar" ? withoutSource(a) : a));
     }
+    case "setSmartHeating":
+      return { ...house, smartHeating: action.smartHeating };
     case "addHeatSource":
       return withSource(house, action.kind);
     case "updateHeatSource":
@@ -127,7 +152,7 @@ function updateHouse(house: House, action: ProjectAction): House {
     case "updateFloor":
       return mapFloors(house, (f) => (f.id === action.floorId ? { ...f, ...action.patch } : f));
     case "deleteFloor":
-      return { ...house, floors: house.floors.filter((f) => f.id !== action.floorId) };
+      return withoutDoorsTo({ ...house, floors: house.floors.filter((f) => f.id !== action.floorId) });
 
     case "addRoom":
       return mapFloors(house, (f) => (f.id === action.floorId ? { ...f, rooms: [...f.rooms, newRoom()] } : f));
@@ -158,20 +183,21 @@ function updateHouse(house: House, action: ProjectAction): House {
         next.walls = walls.map((wall) => ({
           ...wall,
           windows: wall.windows.map((w) => ({ ...w, id: newId() })),
-          doors: wall.doors.map((d) => ({ ...d, id: newId() })),
+          // Behind the doors of the other room are other rooms.
+          doors: wall.doors.map(({ leadsTo: _, open: __, ...d }) => ({ ...d, id: newId() })),
         }));
         return fitRoom(next);
       });
     }
     case "deleteRoom":
-      return mapFloors(house, (f) => ({ ...f, rooms: f.rooms.filter((r) => r.id !== action.roomId) }));
+      return withoutDoorsTo(mapFloors(house, (f) => ({ ...f, rooms: f.rooms.filter((r) => r.id !== action.roomId) })));
 
     case "addAppliance": {
       const { appliance, roomId } = action;
       const fuel = appliance.source !== undefined && appliance.source !== "solar" ? appliance.source : undefined;
       const next = fuel ? withSource(house, fuel) : house;
       if (roomId === null) return { ...next, garden: [...next.garden, appliance] };
-      return mapRooms(next, (r) => (r.id === roomId ? { ...r, appliances: [...r.appliances, appliance] } : r));
+      return mapRooms(next, (r) => (r.id === roomId ? { ...r, appliances: [...r.appliances, fittedFor(appliance, r)] } : r));
     }
     case "updateAppliance":
       return mapAppliances(house, (a) => (a.id === action.applianceId ? withValidSource({ ...a, ...action.patch }, house) : a));
@@ -192,8 +218,13 @@ export function projectReducer(project: Project, action: ProjectAction): Project
       return action.project;
     case "setPrice":
       return { ...project, tariff: { ...project.tariff, pricePerKWh: action.pricePerKWh } };
-    case "setClimate":
-      return { ...project, climate: { ...project.climate, ...action.patch } };
+    case "setClimate": {
+      const climate = { ...project.climate, ...action.patch };
+      const decides = action.patch.season !== undefined || action.patch.warmestC !== undefined;
+      return { ...project, climate: decides ? { ...climate, ...usualWarmTimes(climate) } : climate };
+    }
+    case "addPool":
+      return addPool(project, action.place, centralSource(project.house));
     case "setOptions":
       return { ...project, options: { ...project.options, ...action.patch } };
     case "addMissingRadiators":

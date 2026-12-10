@@ -11,15 +11,16 @@ interface Props {
   /** Name of the room, or null for the garden. */
   roomName: string | null;
   onAdd: (appliance: Appliance) => void;
+  label?: string;
 }
 
 /** "+ Add object" button with a window to choose from a list or to describe an own object. */
-export function AddObjectButton({ house, roomName, onAdd }: Props) {
+export function AddObjectButton({ house, roomName, onAdd, label = "+ Add object" }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button type="button" className="button secondary" onClick={() => setOpen(true)}>
-        + Add object
+        {label}
       </button>
       {open && (
         <AddObjectDialog

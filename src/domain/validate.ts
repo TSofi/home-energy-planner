@@ -35,6 +35,9 @@ export const POOL_DEPTH_RANGE = { min: 0.3, max: 5 };
 export const WATER_RANGE = { min: 5, max: 42 };
 export const SOLAR_RANGE = { min: 0.1, max: 200 };
 export const BATTERY_RANGE = { min: 0, max: 500 };
+export const FIRE_HOURS_RANGE = { min: 0.5, max: 24 };
+export const FIRE_WOOD_RANGE = { min: 0, max: 500 };
+export const SETBACK_RANGE = { min: 0, max: 10 };
 export const TIMES_RANGE = { min: 0, max: 100 };
 export const PEOPLE_RANGE = { min: 0, max: 50 };
 export const EFFICIENCY_RANGE = { min: 0.1, max: 8 };
@@ -140,8 +143,13 @@ export function validateProject(data: unknown): ValidationResult {
         oneOf(solar, "faces", "house.electricity.solar", COMPASS);
         number(solar, "tiltDeg", "house.electricity.solar", { min: 0, max: 90 });
         number(solar, "batteryKWh", "house.electricity.solar", BATTERY_RANGE);
+        if (solar.sellPrice !== null) number(solar, "sellPrice", "house.electricity.solar", { min: 0 });
       } else if (solar !== null) fail("house.electricity.solar", "must be an object or null");
     }
+
+    const smart = house.smartHeating;
+    if (isObject(smart)) number(smart, "setbackC", "house.smartHeating", SETBACK_RANGE);
+    else if (smart !== null) fail("house.smartHeating", "must be an object or null");
 
     const sources = new Set<unknown>();
     list(house, "heatSources", "house").forEach((source, s) => {
@@ -181,6 +189,13 @@ export function validateProject(data: unknown): ValidationResult {
       if (a.place !== undefined) {
         if (!isObject(a.place)) fail(`${ap}.place`, "must be an object");
         else for (const key of ["x", "y", "turnDeg"]) number(a.place, key, `${ap}.place`);
+      }
+      if (a.type === "wood_stove") {
+        if (!isObject(a.fire)) return fail(`${ap}.fire`, "is missing");
+        if (typeof a.fire.start !== "string" || !isValidTime(a.fire.start)) fail(`${ap}.fire.start`, "must be a time HH:MM");
+        number(a.fire, "hours", `${ap}.fire`, FIRE_HOURS_RANGE);
+        number(a.fire, "woodKg", `${ap}.fire`, FIRE_WOOD_RANGE);
+        number(a.fire, "daysPerWeek", `${ap}.fire`, { min: 0, max: 7, integer: true });
       }
       if (a.type !== "pool") return;
       if (!isObject(a.pool)) return fail(`${ap}.pool`, "is missing");
@@ -252,6 +267,8 @@ export function validateProject(data: unknown): ValidationResult {
             number(door, "widthCm", np, { above: 0 });
             number(door, "heightCm", np, { above: 0 });
             number(door, "fromLeftCm", np, { min: 0 });
+            if (door.leadsTo !== undefined) text(door, "leadsTo", np);
+            if (door.open !== undefined) bool(door, "open", np);
           });
         });
         if (!isObject(room.people)) fail(`${rp}.people`, "is missing");

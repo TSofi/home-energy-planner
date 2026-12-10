@@ -7,7 +7,8 @@ import { AddObjectButton } from "../components/AddObjectDialog";
 import { EnergyCard } from "../components/EnergyCard";
 import { NumberField, TextField } from "../components/fields";
 import { InfoTip } from "../components/InfoTip";
-import { HeatShareField, PoolFields, SourceField, WhenField } from "../components/ObjectFields";
+import { HeatShareField, PoolFields, SourceField, WhenField, fireText } from "../components/ObjectFields";
+import { PoolCard } from "../components/PoolCard";
 import { RoomHeatFields } from "../components/RoomHeatFields";
 import { WeatherCard } from "../components/WeatherCard";
 import type { ProjectAction } from "../state/projectReducer";
@@ -79,14 +80,15 @@ export function HouseEditorPage({ project, dispatch, onOpenRoom }: Props) {
         </button>
       </section>
 
-      <section className="card">
-        <h2>
-          Garden <InfoTip term="garden" />
-        </h2>
-        {house.garden.length === 0 && <p className="empty">Nothing here yet. You can add a swimming pool or garden lights.</p>}
-        <ObjectTables list={house.garden} house={house} dispatch={dispatch} />
-        <AddObjectButton house={house} roomName={null} onAdd={(appliance) => dispatch({ type: "addAppliance", roomId: null, appliance })} />
-      </section>
+      <PoolCard project={project} dispatch={dispatch} onOpenRoom={onOpenRoom} />
+
+      {house.garden.length > 0 && (
+        <section className="card">
+          <h2>Outside the house</h2>
+          <ObjectTables list={house.garden} house={house} dispatch={dispatch} />
+          <AddObjectButton house={house} roomName={null} onAdd={(appliance) => dispatch({ type: "addAppliance", roomId: null, appliance })} />
+        </section>
+      )}
     </div>
   );
 }
@@ -287,15 +289,19 @@ function ObjectRow({ appliance, house, dispatch }: { appliance: Appliance; house
           )}
         </td>
         <td data-label="Power">
-          <NumberField
-            label={appliance.type === "pool" ? "Power of the heater" : "Power"}
-            hideLabel
-            unit="W"
-            value={appliance.powerW}
-            min={0}
-            step={10}
-            onChange={(powerW) => update({ powerW })}
-          />
+          {appliance.type === "wood_stove" ? (
+            <span className="muted">{fireText(appliance, house)}</span>
+          ) : (
+            <NumberField
+              label={appliance.type === "pool" ? "Power of the heater" : "Power"}
+              hideLabel
+              unit="W"
+              value={appliance.powerW}
+              min={0}
+              step={10}
+              onChange={(powerW) => update({ powerW })}
+            />
+          )}
           {appliance.type === "pool" && <div className="muted small">heater; 0 = none</div>}
           {standby && (
             <div className="standby small">

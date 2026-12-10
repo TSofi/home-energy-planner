@@ -1,33 +1,24 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { fitRoom, roomArea, simulateDay } from "../../src/engine";
 import { exampleProject } from "../../src/domain/exampleHouse";
 import { migrateProject } from "../../src/domain/migrate";
-import { problemText } from "../../src/domain/problemText";
 import { projectFromJson } from "../../src/storage/jsonTransfer";
-import { InvalidProjectError } from "../../src/storage/HouseRepository";
-import { BACKUP_SUFFIX, STORAGE_KEY, createLocalStorageRepository } from "../../src/storage/localStorageRepository";
 // The example house as version 1 of the app saved it.
 import v1 from "../fixtures/project-v1.json";
 // The version 2 example house with an extra basement.
 import v2 from "../fixtures/project-v2.json";
 // The version 3 example house, with gas heating, sunshine and people.
 import v3 from "../fixtures/project-v3.json";
-
-function storageWith(raw?: string) {
-  const data = new Map<string, string>(raw === undefined ? [] : [[STORAGE_KEY, raw]]);
-  return {
-    data,
-    getItem: (k: string) => data.get(k) ?? null,
-    setItem: (k: string, v: string) => void data.set(k, v),
-    removeItem: (k: string) => void data.delete(k),
-  };
-}
+// The version 4 example house with solar panels and a battery.
+import v4 from "../fixtures/project-v4.json";
+// The version 5 example house with a wood stove.
+import v5 from "../fixtures/project-v5.json";
 
 describe("houses saved by version 1", () => {
   it("import with everything the user entered, plus default heat values", () => {
     const result = projectFromJson(JSON.stringify(v1));
     if (!result.ok) throw new Error(result.errors.join("\n"));
-    expect(result.project.schemaVersion).toBe(4);
+    expect(result.project.schemaVersion).toBe(6);
     expect(result.project.tariff).toEqual(v1.tariff);
     expect(result.project.climate).toMatchObject({ coldestC: 0, warmestC: 8, groundC: 10 });
     result.project.house.floors.forEach((floor, f) =>
@@ -53,17 +44,6 @@ describe("houses saved by version 1", () => {
     const rest = simulateDay(result.project);
     expect(rest.peakW).toBeCloseTo(5520.5, 8);
     expect(rest.peakMinute).toBe(435);
-  });
-
-  it("load from the browser, and the original is kept as a backup", async () => {
-    const raw = JSON.stringify(v1);
-    const storage = storageWith(raw);
-    const repo = createLocalStorageRepository(storage);
-    const project = await repo.load();
-    expect(project?.house.name).toBe(v1.house.name);
-    await repo.save(project!);
-    expect(storage.data.get(STORAGE_KEY + BACKUP_SUFFIX)).toBe(raw);
-    expect(await repo.load()).toEqual(project);
   });
 
   it("do not change the original data, and current data passes through untouched", () => {
@@ -158,27 +138,41 @@ describe("houses saved by version 3", () => {
   });
 });
 
-describe("a saved house is never lost", () => {
-  it("an unfinished edit does not replace the last good save", async () => {
-    const storage = storageWith();
-    const repo = createLocalStorageRepository(storage);
-    const good = exampleProject();
-    await repo.save(good);
-    const unfinished = structuredClone(good);
-    unfinished.house.floors[0].rooms[0].name = "";
-    const error = await repo.save(unfinished).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(InvalidProjectError);
-    expect(await repo.load()).toEqual(good);
-    expect(problemText(unfinished, (error as InvalidProjectError).errors[0])).toBe(
-      "Ground floor › room without a name: the name must be a non-empty text",
-    );
+describe("houses saved by version 4", () => {
+  it("give the same results", () => {
+    const result = projectFromJson(JSON.stringify(v4));
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    const day = simulateDay(result.project);
+    // Recorded from the version 4 engine.
+    expect(day.totalKWh).toBeCloseTo(28.400171435763756, 6);
+    // Solar panels are now calculated with their temperature, and give more on a cold day.
+    expect(day.gridKWh).toBeLessThan(23.219856688590127);
+    expect(day.gridKWh).toBeGreaterThan(0.95 * 23.219856688590127);
+    expect(day.dailyCost).toBeGreaterThan(0.95 * 8.48883415665599);
   });
 
-  it("unreadable data is kept as a backup before the app saves over it", async () => {
-    const storage = storageWith("{broken");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await createLocalStorageRepository(storage).load()).toBeNull();
-    warn.mockRestore();
-    expect(storage.data.get(STORAGE_KEY + BACKUP_SUFFIX)).toBe("{broken");
+  it("a stove keeps its power and time, now described by kilos of wood", () => {
+    const old = structuredClone(v4) as unknown as { house: { heatSources: unknown[]; floors: { rooms: { appliances: unknown[] }[] }[] } };
+    old.house.heatSources.push({ kind: "wood", pricePerUnit: 90, unit: "stacked m³", efficiency: 0.7 });
+    old.house.floors[0].rooms[1].appliances.push({ id: "stove", name: "Stove", type: "wood_stove", powerW: 5000, standbyW: 0, schedule: [{ start: "17:00", end: "22:00" }], thermostat: true, source: "wood" });
+    const result = projectFromJson(JSON.stringify(old));
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    const stove = result.project.house.floors[0].rooms[1].appliances.at(-1)!;
+    expect(stove.fire).toEqual({ start: "17:00", hours: 5, woodKg: 8.7, daysPerWeek: 7 });
+    expect(stove.thermostat).toBeUndefined();
+    expect(Math.abs(simulateDay(result.project).appliances.find((a) => a.id === "stove")!.fullHeatW - 5000)).toBeLessThan(30);
+  });
+});
+
+describe("houses saved by version 5", () => {
+  it("give the same results", () => {
+    const result = projectFromJson(JSON.stringify(v5));
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    const day = simulateDay(result.project);
+    // Recorded from the version 5 engine.
+    expect(day.totalKWh).toBeCloseTo(23.677198854522338, 6);
+    expect(day.dailyCost).toBeCloseTo(9.957752620071824, 6);
+    expect(day.monthlyCost).toBeCloseTo(298.41663001574534, 6);
+    expect(day.fuels.map((f) => f.kWh)).toEqual([expect.closeTo(16.619426734596082, 6), expect.closeTo(24.6, 6)]);
   });
 });

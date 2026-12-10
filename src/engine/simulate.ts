@@ -1,15 +1,18 @@
-import { isClimateAppliance } from "./applianceHeat";
+import { heatPerWatt, isClimateAppliance } from "./applianceHeat";
 import { outdoorCurve } from "./climate";
-import { DEFAULT_DAYS_PER_MONTH, monthlyFromDaily, wattMinutesToKWh } from "./cost";
+import { DEFAULT_DAYS_PER_MONTH, wattMinutesToKWh } from "./cost";
 import { energyPerWatt, fuelCost, hasElectricity, missesFuel, needsElectricity, solarOnly, sourceOf, unitKWh } from "./fuels";
-import { availableCoolW, availableHeatW, heatDemandW, simulateHouseDay } from "./heat";
+import { availableCoolW, availableHeatW, heatDemandW, simulateHouseDay, wantedLimits, type PlaceEffects } from "./heat";
+import { fireDays, withFires } from "./stove";
 import { sunDay } from "./sun";
 import { MINUTES_PER_DAY } from "./time";
-import type { Appliance, ApplianceResult, DayResult, HeatSourceKind, Project, RoomResult } from "./types";
+import type { Appliance, ApplianceResult, DayResult, HeatSourceKind, House, Project, RoomResult } from "./types";
 
 export interface SimulationOptions {
   /** Days per month for the monthly estimate. Default 30. */
   daysPerMonth?: number;
+  /** How the places of objects change what they do; see domain/placeEffects.ts. */
+  places?: PlaceEffects;
 }
 
 /** Energy of a per-minute power profile (each value lasts one minute), in kWh. */
@@ -34,13 +37,50 @@ export const GARDEN_ID = "garden";
 /**
  * Simulates one day minute by minute (1440 steps) and returns energy and cost
  * per appliance, per room and for the whole house. Pure: no I/O, no UI.
+ *
+ * The day is one on which all stoves are lit. When they are not lit every day,
+ * the other days of the week are simulated too, for the monthly cost.
  */
 export function simulateDay(project: Project, options: SimulationOptions = {}): DayResult {
-  const { tariff, house, climate, options: include } = project;
   const daysPerMonth = options.daysPerMonth ?? DEFAULT_DAYS_PER_MONTH;
+  const house = withSmartHeating(project.house);
+  const day = simulateOneDay(project, withFires(house), options.places);
+  const kinds = fireDays(project.house);
+  const others = kinds.slice(1).map((kind) => ({ days: kind.days, result: simulateOneDay(project, withFires(house, kind.isLit), options.places) }));
+  const share = daysPerMonth / 7;
+  /** Cost of a month from the cost on each kind of day. */
+  const month = (cost: (r: DayResult) => number) =>
+    share * (kinds[0].days * cost(day) + others.reduce((sum, o) => sum + o.days * cost(o.result), 0));
+
+  day.appliances.forEach((a, i) => (a.monthlyCost = month((r) => r.appliances[i].cost)));
+  day.rooms.forEach((room, i) => (room.monthlyCost = month((r) => r.rooms[i].cost)));
+  if (day.garden) day.garden.monthlyCost = month((r) => r.garden!.cost);
+  return { ...day, daysPerMonth, monthlyCost: month((r) => r.dailyCost) };
+}
+
+/** A smart control switches every heater off in time; only a fire cannot be controlled. */
+const withSmartHeating = (house: House): House =>
+  house.smartHeating === null
+    ? house
+    : {
+        ...house,
+        floors: house.floors.map((f) => ({
+          ...f,
+          rooms: f.rooms.map((r) => ({
+            ...r,
+            appliances: r.appliances.map((a) =>
+              isClimateAppliance(a.type) && a.type !== "wood_stove" && a.type !== "gas_heater" ? { ...a, thermostat: true } : a,
+            ),
+          })),
+        })),
+      };
+
+/** One day of a house whose stoves are already turned into power and time. Monthly costs are filled in by simulateDay. */
+function simulateOneDay(project: Project, house: House, places?: PlaceEffects): DayResult {
+  const { tariff, climate, options: include } = project;
 
   const outsideC = outdoorCurve(climate);
-  const day = simulateHouseDay(house, outsideC, climate.groundC, { light: sunDay(climate), sunInRooms: include.sun, people: include.people });
+  const day = simulateHouseDay(house, outsideC, climate.groundC, { light: sunDay(climate), sunInRooms: include.sun, people: include.people, places });
   const demand = heatDemandW(house, Math.min(...outsideC), climate.groundC);
 
   const totalW = sumSeries([...day.electricW.values()]);
@@ -94,6 +134,8 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
         kWh,
         fuelKWh,
         cost,
+        monthlyCost: 0,
+        fullHeatW: appliance.powerW * heatPerWatt(appliance) * (1 - (places?.get(appliance.id)?.lostHeat ?? 0)),
         share,
         profileW,
         ...(waterC && { waterC }),
@@ -108,6 +150,7 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
     for (const room of floor.rooms) {
       const sum = addAppliances(room.appliances, room.id, floor.id);
       const tempC = day.tempC.get(room.id)!;
+      const limits = wantedLimits(room, house);
       rooms.push({
         id: room.id,
         name: room.name,
@@ -116,8 +159,11 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
         kWh: sum.kWh,
         fuelKWh: sum.fuelKWh,
         cost: sum.cost,
+        monthlyCost: 0,
         heat: {
           targetTempC: room.targetTempC,
+          wantedLowC: limits.low,
+          wantedHighC: limits.high,
           tempC,
           ...(day.floorTempC.has(room.id) && { floorTempC: day.floorTempC.get(room.id) }),
           minC: Math.min(...tempC),
@@ -126,7 +172,7 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
           heatingFuelKWh: sum.heatingFuelKWh,
           gains: day.gains.get(room.id)!,
           neededHeatW: demand.get(room.id)!,
-          availableHeatW: availableHeatW(room, works),
+          availableHeatW: availableHeatW(room, works, places),
           availableCoolW: availableCoolW(room, works),
         },
       });
@@ -142,7 +188,10 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
       const kWh = fuelKWhByKind.get(s.kind) ?? 0;
       return { kind: s.kind, kWh, amount: kWh / unitKWh(s), unit: s.unit, cost: fuelCost(kWh, s) };
     });
-  const dailyCost = electricityCost + fuels.reduce((sum, f) => sum + f.cost, 0);
+  const solarUnusedKWh = profileEnergyKWh(day.solarUnusedW);
+  const { grid, solar } = house.electricity;
+  const soldIncome = grid && solar && solar.sellPrice !== null ? solarUnusedKWh * solar.sellPrice : 0;
+  const dailyCost = electricityCost + fuels.reduce((sum, f) => sum + f.cost, 0) - soldIncome;
 
   let peakW = 0;
   let peakMinute = 0;
@@ -158,22 +207,23 @@ export function simulateDay(project: Project, options: SimulationOptions = {}): 
     outsideC,
     appliances,
     rooms,
-    garden: garden && { kWh: garden.kWh, fuelKWh: garden.fuelKWh, cost: garden.cost },
+    garden: garden && { kWh: garden.kWh, fuelKWh: garden.fuelKWh, cost: garden.cost, monthlyCost: 0 },
     totalKWh: profileEnergyKWh(totalW),
     fuels,
     electricityCost,
     gridKWh,
     solarW: day.solarW,
     solarKWh: profileEnergyKWh(day.solarW),
-    solarUnusedKWh: profileEnergyKWh(day.solarUnusedW),
+    solarUnusedKWh,
+    soldIncome,
     shortMinutes: day.shortMinutes,
     heatingKWh,
     peakW,
     peakMinute,
     worstCasePeakW: Math.max(...worstCaseW),
     dailyCost,
-    monthlyCost: monthlyFromDaily(dailyCost, daysPerMonth),
-    daysPerMonth,
+    monthlyCost: 0,
+    daysPerMonth: DEFAULT_DAYS_PER_MONTH,
     currency: tariff.currency,
   };
 }

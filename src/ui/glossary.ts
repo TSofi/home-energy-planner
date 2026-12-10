@@ -1,4 +1,6 @@
-import type { Compass, DoorKind, GlassType, InsulationLevel, Season, ShadeType } from "../engine";
+import type { InsulationLevel } from "../engine";
+
+export * from "../domain/labels";
 
 /** Plain-language explanations behind the "i" buttons. */
 export const GLOSSARY = {
@@ -31,14 +33,7 @@ export const GLOSSARY = {
     title: "Outdoor temperature",
     text: [
       "The lowest and highest temperature outside on the day you want to look at. The weather forecast shows both.",
-      "The app takes 05:00 as the coldest moment.",
-    ],
-  },
-  warmTimes: {
-    title: "From – until",
-    text: [
-      "Between these two times the outdoor temperature stays at its highest value. Before and after it rises and falls slowly, as you see in the small picture.",
-      "Example: a heatwave with 40 °C from 10:30 until 19:30. On a normal day it is the warmest from about 14:00 until 16:00.",
+      "The small picture shows how the app spreads them over the day. In a heatwave from 35 °C it stays hot from late morning until evening.",
     ],
   },
   sunshine: {
@@ -88,9 +83,55 @@ export const GLOSSARY = {
   },
   heatingTimes: {
     title: "When it may be on",
+    text: ["“All day” is normal for a heater with a thermostat: it decides by itself when to heat. Choose fixed times if you switch it off at night."],
+  },
+  fire: {
+    title: "How much wood",
     text: [
-      "The hours in which this object is allowed to work. All day (00:00–24:00) is normal for a radiator with a thermostat: it then decides by itself when to heat.",
-      "Enter shorter times if you switch it off at night, or if you light the stove only in the evening.",
+      "The wood you burn in one evening. One log weighs about 1 to 1.5 kg, a basket full of logs 8 to 10 kg.",
+      "The app calculates the heat from it: 1 kg of dry wood gives about 3 kWh in a normal stove. A fire has no thermostat, so the room can get warmer than you want.",
+      "On the other days of the week the stove stays cold. The cost per month counts only the days with a fire.",
+    ],
+  },
+  solarPlace: {
+    title: "The best place for solar panels",
+    text: [
+      "The app tries all directions and slopes and calculates how much electricity the panels would give.",
+      "For the whole year, south with 35° is usually best. In winter the sun is low, so steep panels give more; in summer flat ones do.",
+      "Panels on the east and west side give less in total, but more in the morning and evening, when you may need it.",
+    ],
+  },
+  smartHeating: {
+    title: "Smart heating control",
+    text: [
+      "Small devices on the radiators that follow a plan. The app lowers a room while nobody is there and warms it up again 2 hours before somebody comes. It uses the times you entered for the people in each room.",
+      "It also stops every heater as soon as the sun or a fire makes the room warm. A wood stove cannot be controlled.",
+    ],
+  },
+  openDoor: {
+    title: "Doors between rooms",
+    text: [
+      "Choose the room behind the door to test what happens when it stays open: warm air flows through it and both rooms come closer to the same temperature.",
+      "That is how a wood stove in the living room can also warm the kitchen. It is enough to set it in one of the two rooms.",
+    ],
+  },
+  place: {
+    title: "Does the place matter?",
+    text: [
+      "A radiator warms the wall behind it. At an outside wall some of this heat goes outdoors: about 1% with good insulation, 5% or more at thin walls or in front of a window.",
+      "A radiator under the window still feels good, because it stops the cold air that falls from the glass.",
+      "A fridge has to cool against the air around it, so it uses more next to a stove, an oven or a radiator.",
+    ],
+  },
+  sellSolar: {
+    title: "Selling solar power",
+    text: ["The electricity company pays for power you send to the grid, usually much less than you pay for buying. The price is in your contract, often 0.04 to 0.12 EUR per kWh."],
+  },
+  verdict: {
+    title: "How this is judged",
+    text: [
+      "The app tries every idea in a copy of your house and simulates it again. You only see ideas that help.",
+      "The savings are for a month with the weather you entered. They do not include what the work or the new equipment costs.",
     ],
   },
   timesPerDay: {
@@ -119,9 +160,9 @@ export const GLOSSARY = {
     title: "Swimming times and cover",
     text: ["Water loses most of its heat because it evaporates. A cover stops that, so a covered pool needs only a small part of the heating. The app takes the cover off at the swimming times."],
   },
-  garden: {
-    title: "Garden",
-    text: ["Things outside the house. A pool in a room belongs to that room: open it and add the pool there."],
+  pool: {
+    title: "Swimming pool",
+    text: ["A pool can be outside, in a room you already have, or in a new pool room in the basement or on the ground floor. A pool in a room also warms that room."],
   },
   addFloor: {
     title: "Floors",
@@ -251,8 +292,6 @@ export const GLOSSARY = {
 
 export type Term = keyof typeof GLOSSARY;
 
-export const INSULATION_LABELS: Record<InsulationLevel, string> = { none: "None (tent)", low: "Low", medium: "Medium", high: "High" };
-
 /** Shown under the field for the chosen level. */
 export const INSULATION_NOTES: Record<InsulationLevel, string> = {
   none: "Only canvas or thin boards: as cold as outside soon after heating stops.",
@@ -261,36 +300,3 @@ export const INSULATION_NOTES: Record<InsulationLevel, string> = {
   high: "The room warms up quickly and stays warm on about 30% of the heating that low insulation needs.",
 };
 
-export const COMPASS_LABELS: Record<Compass, string> = {
-  N: "North",
-  NE: "North-east",
-  E: "East",
-  SE: "South-east",
-  S: "South",
-  SW: "South-west",
-  W: "West",
-  NW: "North-west",
-};
-
-export const SEASON_LABELS: Record<Season, string> = { winter: "Winter", spring: "Spring or autumn", summer: "Summer" };
-
-export const GLASS_LABELS: Record<GlassType, string> = {
-  single: "Single glass",
-  double_old: "Old double glass",
-  double: "Double glass",
-  triple: "Triple glass",
-};
-
-export const SHADE_LABELS: Record<ShadeType, string> = {
-  none: "None",
-  inside: "Curtains or blinds inside",
-  outside: "Shutters or blinds outside",
-};
-
-export const DOOR_LABELS: Record<DoorKind, string> = {
-  inside: "To another room",
-  front: "Front door",
-  front_old: "Old or thin front door",
-  garage: "Garage door, simple metal",
-  garage_insulated: "Garage door, insulated",
-};

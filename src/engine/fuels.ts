@@ -26,8 +26,8 @@ export const FUEL_UNITS: Record<HeatSourceKind, readonly FuelUnit[]> = {
     { unit: "kWh", kWh: 1 },
   ],
   wood: [
-    { unit: "stacked m³", kWh: 1700 },
     { unit: "kg", kWh: 4.1 },
+    { unit: "stacked m³", kWh: 1700 },
     { unit: "kWh", kWh: 1 },
   ],
   district: [

@@ -99,6 +99,33 @@ function storeys(floors: Floor[]): { level: number; rooms: Room[] }[] {
   return [...byLevel].map(([level, rooms]) => ({ level, rooms })).sort((a, b) => a.level - b.level);
 }
 
+/**
+ * Heat that warm air carries through an open door, W/K per m² of door. The real
+ * flow grows with the difference (about 100 W/K at 1 °C, 200 W/K at 5 °C for a
+ * whole door); this is a careful average for a door that is open most of the time.
+ */
+export const OPEN_DOOR_U = 60;
+
+/** Open doors between two rooms: "roomA|roomB" -> W/K. A door that is drawn in both rooms counts once. */
+function openDoors(house: House): Map<string, number> {
+  const rooms = house.floors.flatMap((f) => f.rooms);
+  const ids = new Set(rooms.map((r) => r.id));
+  const fromEach = new Map<string, number>();
+  for (const room of rooms) {
+    for (const door of room.walls.flatMap((w) => (w.outside ? [] : w.doors))) {
+      if (!door.open || !door.leadsTo || door.leadsTo === room.id || !ids.has(door.leadsTo)) continue;
+      const key = `${room.id}>${door.leadsTo}`;
+      fromEach.set(key, (fromEach.get(key) ?? 0) + boxAreaM2(door) * OPEN_DOOR_U);
+    }
+  }
+  const pairs = new Map<string, number>();
+  for (const [key, conductance] of fromEach) {
+    const pair = key.split(">").sort().join("|");
+    pairs.set(pair, Math.max(pairs.get(pair) ?? 0, conductance));
+  }
+  return pairs;
+}
+
 export function buildThermalNetwork(house: House): ThermalNetwork {
   const nodes: ThermalNode[] = [];
   const roomNode = new Map<string, number>();
@@ -194,6 +221,11 @@ export function buildThermalNetwork(house: House): ThermalNetwork {
       }
     }
   });
+
+  for (const [pair, conductance] of openDoors(house)) {
+    const [a, b] = pair.split("|").map((id) => roomNode.get(id)!);
+    link(a, b, conductance);
+  }
 
   return { nodes, roomNode, floorNode, solidLoss, flatRoofLoss };
 }

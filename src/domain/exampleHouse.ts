@@ -50,7 +50,7 @@ const people = (adults: number, children: number, ...schedule: [string, string][
 
 export function exampleProject(): Project {
   return {
-    schemaVersion: 4,
+    schemaVersion: 6,
     tariff: { pricePerKWh: 0.28, currency: "EUR" },
     climate: { coldestC: -2, warmestC: 6, warmFrom: "14:00", warmTo: "16:00", sunshineHours: 4, season: "winter", groundC: 10 },
     options: { sun: true, people: true },
@@ -60,6 +60,7 @@ export function exampleProject(): Project {
       topFaces: "N",
       electricity: { grid: true, solar: null },
       heatSources: [newHeatSource("gas")],
+      smartHeating: null,
       garden: [],
       floors: [
         {

@@ -95,13 +95,20 @@ export function onSurface(sun: SunMinute, azimuth: number, tiltDeg = 90): number
 /** Sunlight on 1 m² of a wall. */
 export const onWall = (sun: SunMinute, azimuth: number): number => onSurface(sun, azimuth);
 
-/** Cables, inverter, dust and warm panels take about a fifth. */
-const SOLAR_PANEL_YIELD = 0.8;
+/** What is left after cables, inverter and dust. */
+const SOLAR_SYSTEM_YIELD = 0.86;
+/** Panels give 0.4% less for every degree above 25 °C, and the sun makes them hotter than the air. */
+const LOSS_PER_DEGREE = 0.004;
+const HEATING_BY_SUN = 0.03;
 
-/** Electric power of solar panels for every minute, in watts. */
-export function solarPower(panels: SolarPanels, day: SunMinute[]): number[] {
+/** Electric power of solar panels for every minute, in watts. `airC` is the outdoor temperature per minute. */
+export function solarPower(panels: Pick<SolarPanels, "peakKW" | "faces" | "tiltDeg">, day: SunMinute[], airC: ArrayLike<number>): number[] {
   const azimuth = compassDegrees(panels.faces);
-  return day.map((sun) => panels.peakKW * onSurface(sun, azimuth, panels.tiltDeg) * SOLAR_PANEL_YIELD);
+  return day.map((sun, minute) => {
+    const light = onSurface(sun, azimuth, panels.tiltDeg);
+    const panelC = airC[minute] + HEATING_BY_SUN * light;
+    return panels.peakKW * light * SOLAR_SYSTEM_YIELD * (1 - LOSS_PER_DEGREE * (panelC - 25));
+  });
 }
 
 /** Heat through 1 m² of window per degree of difference (U-value, with frame), W/(m²·K). */

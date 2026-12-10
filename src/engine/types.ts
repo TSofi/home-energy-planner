@@ -3,7 +3,7 @@
  * this is exactly what is stored and what an exported file contains.
  */
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 6;
 
 export interface Project {
   schemaVersion: typeof SCHEMA_VERSION;
@@ -63,6 +63,8 @@ export interface SolarPanels {
   tiltDeg: number;
   /** Usable size of the battery; 0 = none. */
   batteryKWh: number;
+  /** EUR per kWh for power that is sold to the grid; null = it is not sold. */
+  sellPrice: number | null;
 }
 
 /** A heat source of the house besides plain electric heating. At most one of each kind. */
@@ -83,6 +85,8 @@ export interface House {
   topFaces: Compass;
   electricity: ElectricitySupply;
   heatSources: HeatSource[];
+  /** Lowers rooms nobody uses by so many degrees, and stops every heater in time; null = no such control. */
+  smartHeating: { setbackC: number } | null;
   floors: Floor[];
   /** Things outside the house, such as a swimming pool. */
   garden: Appliance[];
@@ -145,6 +149,10 @@ export interface Door {
   heightCm: number;
   /** From the left corner of the wall, seen from inside. */
   fromLeftCm: number;
+  /** Only for "inside": the room on the other side, when the user has said which one. */
+  leadsTo?: string;
+  /** Usually open: air and heat pass to that room. */
+  open?: boolean;
 }
 
 export const GLASS_TYPES = ["single", "double_old", "double", "triple"] as const;
@@ -241,8 +249,21 @@ export interface Appliance {
   heatShare?: number;
   /** Where it stands in the room view. Absent = the app finds a place. */
   place?: Place;
+  /** Only for type "wood_stove", which has no power, schedule or thermostat of its own. */
+  fire?: Fire;
   /** Only for type "pool". powerW is the power of its heater. */
   pool?: Pool;
+}
+
+/** How a wood stove is used. */
+export interface Fire {
+  /** "HH:MM" when it is lit. */
+  start: string;
+  /** How long it burns. */
+  hours: number;
+  /** Wood (or pellets) for this time. */
+  woodKg: number;
+  daysPerWeek: number;
 }
 
 /** Centre of an object on the floor plan in metres, turned clockwise. */
@@ -310,6 +331,10 @@ export interface ApplianceResult {
   fuelKWh: number;
   /** Electricity and fuel together. */
   cost: number;
+  /** Cost of a month; a stove that is not lit every day costs less than 30 times `cost`. */
+  monthlyCost: number;
+  /** Heat it gives to the room at full power, in watts; negative when it cools. */
+  fullHeatW: number;
   /** Share of full power per minute, 0-1; 1440 values. */
   share: number[];
   /** Electric power per minute of the day, 1440 values in watts. */
@@ -326,11 +351,15 @@ export interface RoomResult {
   kWh: number;
   fuelKWh: number;
   cost: number;
+  monthlyCost: number;
   heat: RoomHeatResult;
 }
 
 export interface RoomHeatResult {
   targetTempC: number;
+  /** Limits of the wanted temperature per minute. With smart heating they are wider while nobody is there. */
+  wantedLowC: number[];
+  wantedHighC: number[];
   /** Room temperature at the end of each minute, 1440 values in °C. */
   tempC: number[];
   /** Temperature of the warm floor, for rooms with floor heating. */
@@ -391,10 +420,12 @@ export interface DayResult {
   solarKWh: number;
   /** Part of solarKWh that the house (or its battery) could not use. */
   solarUnusedKWh: number;
+  /** Money for the unused part, when it is sold. */
+  soldIncome: number;
   /** Minutes of the day in which there was less electricity than the house needed. */
   shortMinutes: number;
   /** Things in the garden; null when there are none. */
-  garden: { kWh: number; fuelKWh: number; cost: number } | null;
+  garden: { kWh: number; fuelKWh: number; cost: number; monthlyCost: number } | null;
   /** Part of totalKWh used for heating and cooling rooms. */
   heatingKWh: number;
   peakW: number;
@@ -405,8 +436,9 @@ export interface DayResult {
    * on at the same moment. totalW uses their average, so this can be higher than peakW.
    */
   worstCasePeakW: number;
-  /** Electricity and fuels. */
+  /** Electricity and fuels, minus the money for sold solar power. All stoves of the house are lit on this day. */
   dailyCost: number;
+  /** Takes into account on how many days a week the stoves are lit. */
   monthlyCost: number;
   daysPerMonth: number;
   currency: Tariff["currency"];

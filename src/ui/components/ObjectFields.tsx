@@ -1,5 +1,6 @@
 import {
   burnsFuelOnly,
+  fireHeatW,
   hasElectricity,
   isClimateAppliance,
   missesFuel,
@@ -8,15 +9,16 @@ import {
   type AcMode,
   type Appliance,
   type ApplianceSource,
+  type Fire,
   type House,
   type Pool,
 } from "../../engine";
 import { SOURCE_LABELS } from "../../domain/catalog";
-import { POOL_DEPTH_RANGE, POOL_RANGE, TIMES_RANGE, WATER_RANGE } from "../../domain/validate";
-import { NumberField } from "./fields";
+import { FIRE_HOURS_RANGE, FIRE_WOOD_RANGE, POOL_DEPTH_RANGE, POOL_RANGE, WATER_RANGE } from "../../domain/validate";
+import { NumberField, TimeField } from "./fields";
 import { InfoTip } from "./InfoTip";
-import { ScheduleEditor } from "./ScheduleEditor";
 import { Select } from "./Select";
+import { TimesField } from "./TimesField";
 
 export interface ObjectProps {
   appliance: Appliance;
@@ -71,57 +73,65 @@ export function SourceField({ appliance, house, update, hideLabel }: ObjectProps
   );
 }
 
-/** When an object works: clock times for heating, "times a day" or clock times for the rest. */
-export function WhenField({ appliance, update }: ObjectProps) {
-  if (isClimateAppliance(appliance.type) || appliance.type === "pool") {
-    return (
-      <div className="when">
-        <span className="label-row small muted">
-          {appliance.type === "pool" ? "Pump and heater may run" : "May be on"} <InfoTip term="heatingTimes" />
-        </span>
-        <ScheduleEditor schedule={appliance.schedule} emptyText="Never on" onChange={(schedule) => update({ schedule })} />
-        {appliance.type !== "pool" && (
-          <span className="label-row">
-            <label className="check">
-              <input type="checkbox" checked={appliance.thermostat === true} onChange={(e) => update({ thermostat: e.target.checked })} />
-              Stops at the wanted temperature
-            </label>
-            <InfoTip term="thermostat" />
-          </span>
-        )}
-      </div>
-    );
-  }
-  const { use } = appliance;
+/** When an object works. A wood stove has fields of its own. */
+export function WhenField({ appliance, house, update, hideLabel }: ObjectProps) {
+  if (appliance.type === "wood_stove") return <FireFields appliance={appliance} house={house} update={update} hideLabel={hideLabel} />;
+  const climate = isClimateAppliance(appliance.type);
+  const pool = appliance.type === "pool";
+  const title = pool ? "Pump and heater run" : climate ? "May be on" : "It is used";
   return (
     <div className="when">
-      <Select
-        label="How it is used"
-        hideLabel
-        value={use ? "times" : "clock"}
-        options={["times", "clock"] as const}
-        labels={{ times: "Some times a day", clock: "At fixed times" }}
-        onChange={(mode) => update({ use: mode === "times" ? { times: 1, minutes: 10 } : undefined })}
-      />
-      {use ? (
-        <span className="use-fields">
-          <NumberField label="Times a day" hideLabel value={use.times} {...TIMES_RANGE} integer onChange={(times) => update({ use: { ...use, times } })} />
-          <span>times a day, each</span>
-          <NumberField
-            label="Minutes each time"
-            hideLabel
-            value={use.minutes}
-            min={0}
-            max={1440}
-            decimals={1}
-            onChange={(minutes) => update({ use: { ...use, minutes } })}
-          />
-          <span>minutes</span>
-          <InfoTip term="timesPerDay" />
+      {!hideLabel && (
+        <span className="label-row small muted">
+          {title} {(climate || pool) && <InfoTip term="heatingTimes" />}
         </span>
-      ) : (
-        <ScheduleEditor schedule={appliance.schedule} onChange={(schedule) => update({ schedule })} />
       )}
+      <TimesField label={title} schedule={appliance.schedule} use={appliance.use} canCount={!climate && !pool} onChange={update} />
+      {climate && (
+        <span className="label-row">
+          <label className="check">
+            <input type="checkbox" checked={appliance.thermostat === true} onChange={(e) => update({ thermostat: e.target.checked })} />
+            Stops at the wanted temperature
+          </label>
+          <InfoTip term="thermostat" />
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Heat of a fire in words, for example "about 3.4 kW". Empty without wood. */
+export function fireText(appliance: Appliance, house: House): string {
+  const watts = appliance.fire ? fireHeatW(appliance.fire, house.heatSources.find((s) => s.kind === appliance.source)) : 0;
+  return watts > 0 ? `about ${(watts / 1000).toFixed(1)} kW` : "";
+}
+
+/** A wood stove: how much wood, when, and how often. The heat follows from that. */
+function FireFields({ appliance, house, update, hideLabel }: ObjectProps) {
+  const { fire } = appliance;
+  if (!fire) return null;
+  const set = (patch: Partial<Fire>) => update({ fire: { ...fire, ...patch } });
+  const fuel = appliance.source === "pellets" ? "pellets" : "wood";
+  return (
+    <div className="fire-fields">
+      <span className="use-fields">
+        <NumberField label={`Kilos of ${fuel}`} hideLabel value={fire.woodKg} {...FIRE_WOOD_RANGE} step={0.5} onChange={(woodKg) => set({ woodKg })} />
+        <span>kg of {fuel}</span>
+        <InfoTip term="fire" />
+      </span>
+      <span className="use-fields">
+        <span>lit at</span>
+        <TimeField label="Lit at" value={fire.start} onChange={(start) => set({ start })} />
+        <span>burns for</span>
+        <NumberField label="Hours it burns" hideLabel value={fire.hours} {...FIRE_HOURS_RANGE} step={0.5} onChange={(hours) => set({ hours })} />
+        <span>hours</span>
+      </span>
+      <span className="use-fields">
+        <span>on</span>
+        <NumberField label="Days a week" hideLabel value={fire.daysPerWeek} min={0} max={7} integer onChange={(daysPerWeek) => set({ daysPerWeek })} />
+        <span>days a week</span>
+      </span>
+      {!hideLabel && fireText(appliance, house) && <span className="muted small">Gives {fireText(appliance, house)} of heat while it burns.</span>}
     </div>
   );
 }
@@ -161,7 +171,7 @@ export function PoolFields({ appliance, update }: ObjectProps) {
         <span className="label-row">
           Swimming times <InfoTip term="poolCover" />
         </span>
-        <ScheduleEditor schedule={pool.swimming} emptyText="Nobody swims" onChange={(swimming) => set({ swimming })} />
+        <TimesField label="Swimming times" schedule={pool.swimming} onChange={({ schedule }) => set({ swimming: schedule })} />
         <label className="check">
           <input type="checkbox" checked={pool.cover} onChange={(e) => set({ cover: e.target.checked })} />
           Covered when nobody swims

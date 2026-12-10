@@ -6,7 +6,7 @@ import { validateProject } from "../../src/domain/validate";
 import { appliance, climate, project, squareRoom } from "./helpers";
 
 const ALL_DAY = [{ start: "00:00", end: "24:00" }];
-const PANELS: SolarPanels = { peakKW: 4, faces: "S", tiltDeg: 35, batteryKWh: 0 };
+const PANELS: SolarPanels = { peakKW: 4, faces: "S", tiltDeg: 35, batteryKWh: 0, sellPrice: null };
 const sum = (w: number[]) => w.reduce((a, b) => a + b, 0) / 60_000;
 
 function house(appliances: Appliance[], grid: boolean, solar: SolarPanels | null, patch = {}): Project {
@@ -90,17 +90,17 @@ describe("solar panels", () => {
 
 describe("a house without electricity", () => {
   it("electric objects do nothing; stoves still heat", () => {
-    const p = house([heater(), appliance(60, ALL_DAY), { ...newAppliance("wood_stove"), schedule: ALL_DAY, source: "wood" }], false, null);
+    const p = house([heater(), appliance(60, ALL_DAY), { ...newAppliance("wood_stove"), source: "wood", fire: { start: "00:00", hours: 24, woodKg: 12, daysPerWeek: 7 } }], false, null);
     const r = simulateDay({ ...p, house: { ...p.house, heatSources: [{ kind: "wood", pricePerUnit: 90, unit: "stacked m³", efficiency: 0.7 }] } });
     expect(r.appliances.map((a) => a.noPower)).toEqual([true, true, false]);
     expect(r.totalKWh).toBe(0);
     expect(r.electricityCost).toBe(0);
-    expect(r.rooms[0].heat.minC).toBeGreaterThan(20.9);
-    expect(r.fuels[0].kWh).toBeGreaterThan(0);
+    expect(r.rooms[0].heat.minC).toBeGreaterThan(15);
+    expect(r.fuels[0].kWh).toBeCloseTo(12 * 4.1, 6);
   });
 
   it("a stove without its fuel stays cold", () => {
-    const r = simulateDay(house([{ ...newAppliance("wood_stove"), schedule: ALL_DAY }], true, null));
+    const r = simulateDay(house([newAppliance("wood_stove")], true, null));
     expect(r.appliances[0]).toMatchObject({ noPower: true, kWh: 0, fuelKWh: 0 });
     expect(r.rooms[0].heat.availableHeatW).toBe(0);
   });

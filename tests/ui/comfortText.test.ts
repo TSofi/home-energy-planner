@@ -4,9 +4,13 @@ import { comfortText } from "../../src/ui/components/HeatResults";
 
 const gains: RoomGains = { heatersW: [], appliancesW: [], peopleW: [], sunW: [], poolW: [] };
 
-const heat = (patch: Partial<RoomHeatResult>) => ({
-  heat: { targetTempC: 21, tempC: [], minC: 21, maxC: 21, heatingKWh: 0, heatingFuelKWh: 0, gains, neededHeatW: 800, availableHeatW: 1500, availableCoolW: 0, ...patch },
-});
+/** A room that has its lowest and its highest temperature in one minute each. */
+const heat = (patch: Partial<RoomHeatResult>) => {
+  const { targetTempC = 21, minC = targetTempC, maxC = targetTempC } = patch;
+  const wanted = [targetTempC, targetTempC];
+  const base = { heatingKWh: 0, heatingFuelKWh: 0, gains, neededHeatW: 800, availableHeatW: 1500, availableCoolW: 0 };
+  return { heat: { ...base, ...patch, targetTempC, minC, maxC, tempC: [minC, maxC], wantedLowC: wanted, wantedHighC: wanted } };
+};
 
 describe("comfortText", () => {
   it("says why a room is not at its wanted temperature", () => {

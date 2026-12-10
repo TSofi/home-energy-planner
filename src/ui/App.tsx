@@ -1,15 +1,16 @@
 import { useRef, useState } from "react";
-import { exampleProject } from "../domain/exampleHouse";
-import { newProject } from "../domain/factories";
-import { glampingSite } from "../domain/testData";
+import type { Project } from "../engine";
 import type { HouseRepository } from "../storage/HouseRepository";
 import { exportFileName, projectFromJson, projectToJson } from "../storage/jsonTransfer";
 import { AdminPanel, adminEnabled } from "./components/AdminPanel";
+import { HouseMenu } from "./components/HouseMenu";
+import { Menu } from "./components/Menu";
 import { HouseEditorPage } from "./pages/HouseEditorPage";
 import { ResultsPage } from "./pages/ResultsPage";
 import { RoomPage } from "./pages/RoomPage";
 import { TariffPage } from "./pages/TariffPage";
-import { useProject } from "./state/useProject";
+import { useSimulation } from "./simulation/useSimulation";
+import { useHouses } from "./state/useHouses";
 
 const TABS = [
   { id: "house", label: "House" },
@@ -18,14 +19,28 @@ const TABS = [
   { id: "results", label: "Results" },
 ] as const;
 
+/** Ids of houses that the admin tools made start with this. */
+const TEST_HOUSE = "test-";
+
 type TabId = (typeof TABS)[number]["id"];
 
 export function App({ repository }: { repository: HouseRepository }) {
-  const { project, dispatch, state, saveError } = useProject(repository);
+  const houses = useHouses(repository);
+  const { project, dispatch, ready, saveError } = houses;
   const [tab, setTab] = useState<TabId>("house");
   const [roomId, setRoomId] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<{ kind: "info" | "error"; text: string; undo?: Project } | null>(null);
+  const background = useSimulation(ready ? project : null);
+  // After a change of house the numbers of the one before must not be shown.
+  const simulation = background.simulation?.project.house.id === project.house.id ? background.simulation : null;
+  const { pending } = background;
   const fileInput = useRef<HTMLInputElement>(null);
+
+  /** Rooms, messages and undo belong to the house that was open before. */
+  const switched = () => {
+    setRoomId(null);
+    setMessage(null);
+  };
 
   const exportJson = () => {
     const blob = new Blob([projectToJson(project)], { type: "application/json" });
@@ -40,8 +55,9 @@ export function App({ repository }: { repository: HouseRepository }) {
   const importJson = async (file: File) => {
     const result = projectFromJson(await file.text());
     if (result.ok) {
-      dispatch({ type: "replace", project: result.project });
-      setMessage({ kind: "info", text: `Imported "${result.project.house.name}".` });
+      houses.addHouse(result.project);
+      switched();
+      setMessage({ kind: "info", text: `Opened "${result.project.house.name}" as a new house. Your other houses stay saved.` });
     } else {
       const shown = result.errors.slice(0, 5).join("; ");
       const more = result.errors.length > 5 ? ` (and ${result.errors.length - 5} more)` : "";
@@ -49,21 +65,28 @@ export function App({ repository }: { repository: HouseRepository }) {
     }
   };
 
-  const replaceWith = (next: typeof project, what: string) => {
-    if (window.confirm(`Replace the current house with ${what}? Export it first if you want to keep it.`)) {
-      dispatch({ type: "replace", project: next });
-      setMessage({ kind: "info", text: `Loaded ${what}.` });
-    }
+  /** Makes a suggested change; the message offers to take it back. */
+  const tryChange = (next: Project, what: string) => {
+    setMessage({ kind: "info", text: `Changed: ${what}.`, undo: project });
+    dispatch({ type: "replace", project: next });
   };
 
-  if (state === "loading") return <p className="loading">Loading…</p>;
+  /** Random houses share one place in the list and never replace a house of the user. */
+  const showRandom = (next: Project) => {
+    const { id } = project.house;
+    if (id.startsWith(TEST_HOUSE)) dispatch({ type: "replace", project: { ...next, house: { ...next.house, id } } });
+    else houses.addHouse(next, TEST_HOUSE);
+    setRoomId(null);
+  };
+
+  if (!ready) return <p className="loading">Loading…</p>;
 
   return (
     <div className="app">
       <header className="app-header">
         <div className="brand">
           <h1>Home Energy Planner</h1>
-          <span className="muted">{project.house.name}</span>
+          <HouseMenu state={houses} onSwitch={switched} onMessage={(text, kind = "info") => setMessage({ kind, text })} />
         </div>
         <nav className="tabs" role="tablist">
           {TABS.map((t) => (
@@ -73,12 +96,14 @@ export function App({ repository }: { repository: HouseRepository }) {
           ))}
         </nav>
         <div className="file-actions">
-          <button type="button" className="button secondary" onClick={exportJson}>
-            Export JSON
-          </button>
-          <button type="button" className="button secondary" onClick={() => fileInput.current?.click()}>
-            Import JSON
-          </button>
+          <Menu label="File">
+            <button type="button" onClick={exportJson}>
+              Save this house as a file
+            </button>
+            <button type="button" onClick={() => fileInput.current?.click()}>
+              Open a house from a file
+            </button>
+          </Menu>
           <input
             ref={fileInput}
             type="file"
@@ -90,26 +115,26 @@ export function App({ repository }: { repository: HouseRepository }) {
               e.target.value = "";
             }}
           />
-          <details className="menu" onClick={(e) => (e.target as Element).closest(".menu-items") && e.currentTarget.removeAttribute("open")}>
-            <summary className="button secondary">More</summary>
-            <div className="menu-items">
-              <button type="button" onClick={() => replaceWith(exampleProject(), "the example house")}>
-                Load example house
-              </button>
-              <button type="button" onClick={() => replaceWith(glampingSite(), "the glamping example")}>
-                Load glamping example (no electricity)
-              </button>
-              <button type="button" onClick={() => replaceWith(newProject(), "an empty house")}>
-                Start an empty house
-              </button>
-            </div>
-          </details>
         </div>
       </header>
 
       {message && (
         <div className={`banner ${message.kind}`} role="status">
-          <span>{message.text}</span>
+          <span>
+            {message.text}{" "}
+            {message.undo && (
+              <button
+                type="button"
+                className="button secondary small-button"
+                onClick={() => {
+                  dispatch({ type: "replace", project: message.undo! });
+                  setMessage(null);
+                }}
+              >
+                Undo
+              </button>
+            )}
+          </span>
           <button type="button" className="icon-button" aria-label="Close message" onClick={() => setMessage(null)}>
             ×
           </button>
@@ -121,7 +146,9 @@ export function App({ repository }: { repository: HouseRepository }) {
         </div>
       )}
 
-      {adminEnabled() && <AdminPanel project={project} onReplace={(next) => dispatch({ type: "replace", project: next })} />}
+      {adminEnabled() && (
+        <AdminPanel key={project.house.id} project={project} onReplace={(next) => dispatch({ type: "replace", project: next })} onRandom={showRandom} />
+      )}
 
       <main>
         {tab === "house" && (
@@ -135,12 +162,19 @@ export function App({ repository }: { repository: HouseRepository }) {
             }}
           />
         )}
-        {tab === "room" && <RoomPage project={project} dispatch={dispatch} roomId={roomId} onRoom={setRoomId} />}
+        {tab === "room" && <RoomPage project={project} dispatch={dispatch} simulation={simulation} pending={pending} roomId={roomId} onRoom={setRoomId} />}
         {tab === "tariff" && <TariffPage project={project} dispatch={dispatch} />}
-        {tab === "results" && <ResultsPage project={project} dispatch={dispatch} />}
+        {tab === "results" &&
+          (simulation ? (
+            <ResultsPage simulation={simulation} pending={pending} dispatch={dispatch} onTry={tryChange} />
+          ) : (
+            <p className="card calculating" role="status">
+              Calculating your house…
+            </p>
+          ))}
       </main>
 
-      <footer className="app-footer muted small">Saved automatically in this browser.</footer>
+      <footer className="app-footer muted small">All houses are saved automatically in this browser.</footer>
     </div>
   );
 }

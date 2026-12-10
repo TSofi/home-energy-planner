@@ -3,16 +3,20 @@ import { boxesOverlap, doorBox, footprint, polygonArea, reshape, roomSurfaces, s
 import { exampleProject } from "../../src/domain/exampleHouse";
 import { CATALOG } from "../../src/domain/catalog";
 import { newAppliance, newRoom } from "../../src/domain/factories";
-import { corners, insideRoom, movedTo, placeObjects, shapesOverlap } from "../../src/ui/placement";
+import { corners, insideRoom, movedTo, placeObjects, shapesOverlap } from "../../src/domain/placement";
 import {
   SCENE,
+  SKY_HEIGHT,
+  beamThrough,
   dragAlong,
   dragOnFloor,
   dragOnSurface,
   frameFor,
   isBack,
   project,
+  hull,
   sunDirection,
+  sunInSky,
   sunPatch,
   temperatureColor,
   yawFacing,
@@ -172,5 +176,57 @@ describe("objects", () => {
   it("colours work for any temperature, and shapes have the area they should", () => {
     for (const t of [-30, 0, 13.2, 20, 21, 40, 70]) expect(temperatureColor(t)).toMatch(/^rgb\(\d+,\d+,\d+\)$/);
     expect(polygonArea(footprint(SHAPES["L-shape"]))).toBeCloseTo(15 - 2 * 1.2, 10);
+  });
+});
+
+describe("sky and lamps", () => {
+  it("the sun is always in the sky above the room, from every side and at every hour", () => {
+    for (const season of ["winter", "spring", "summer"] as const) {
+      for (let yaw = -180; yaw < 180; yaw += 30) {
+        for (let minute = 0; minute < 1440; minute += 20) {
+          const position = sunPosition(season, minute);
+          const at = sunInSky({ yaw }, position, 45);
+          if (position.elevation <= 0) expect(at).toBeNull();
+          else {
+            expect(at![1]).toBeGreaterThan(20);
+            expect(at![1]).toBeLessThan(SKY_HEIGHT);
+            expect(at![0]).toBeGreaterThan(40);
+            expect(at![0]).toBeLessThan(SCENE.width - 40);
+          }
+        }
+      }
+    }
+  });
+
+  it("the room itself never reaches into the sky", () => {
+    for (const room of Object.values(SHAPES)) {
+      for (let yaw = -180; yaw < 180; yaw += 20) {
+        for (const s of roomSurfaces(room)) {
+          for (const u of [0, s.lengthM / 2, s.lengthM]) {
+            expect(project({ ...frameFor(room), yaw }, room, s.point(u, s.topAt(u)))[1]).toBeGreaterThan(SKY_HEIGHT - 1);
+          }
+        }
+      }
+    }
+  });
+
+  it("the sun moves from the east side to the west side and stands highest at noon", () => {
+    const lookingNorth = { yaw: 0 };
+    const at = (minute: number) => sunInSky(lookingNorth, sunPosition("summer", minute), 0)!;
+    expect(at(8 * 60)[0]).toBeGreaterThan(SCENE.width / 2); // east is on the right
+    expect(at(18 * 60)[0]).toBeLessThan(SCENE.width / 2);
+    expect(at(13 * 60)[1]).toBeLessThan(at(8 * 60)[1]);
+  });
+
+  it("the beam a lamp hangs from ends at two walls", () => {
+    const [a, b] = beamThrough(base, 2, 1);
+    expect([a, b]).toEqual([[2, 0], [2, 3]]);
+    expect(beamThrough(SHAPES.attic, 2, 1.5)).toEqual([[0, 1.5], [5, 1.5]]);
+    // In the narrow arm of the L-shape (its corner is missing above y = 1.2) the beam is shorter.
+    expect(beamThrough(SHAPES["L-shape"], 4, 2)[0][1]).toBeCloseTo(1.2, 8);
+  });
+
+  it("hull keeps only the outer points", () => {
+    expect(hull([[0, 0], [4, 0], [4, 4], [0, 4], [2, 2], [1, 3]])).toHaveLength(4);
   });
 });

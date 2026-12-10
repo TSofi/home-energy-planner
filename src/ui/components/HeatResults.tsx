@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { formatTime, simulateCooling, type DayResult, type Project, type RoomResult } from "../../engine";
+import { comfortOf } from "../../domain/comfort";
 import { OUTDOOR_RANGE } from "../../domain/validate";
 import { formatKWh, formatTemp, formatWatts } from "../format";
 import type { ProjectAction } from "../state/projectReducer";
@@ -8,26 +9,24 @@ import { InfoTip } from "./InfoTip";
 import { ModelOptionsBar } from "./ModelOptionsBar";
 import { TemperatureChart } from "./TemperatureChart";
 
-/** How far from the wanted temperature still counts as reached. */
-const TOLERANCE_C = 0.5;
-const WARMER_C = 3;
-/** Only a room that is really hot is a problem; a garage above its minimum is not. */
-const HOT_ROOM_C = 26;
-
 /** One sentence on whether the room reaches its wanted temperature, and why not. */
 export function comfortText({ heat }: Pick<RoomResult, "heat">): { ok: boolean; text: string } {
-  if (heat.minC < heat.targetTempC - TOLERANCE_C) {
-    const coldest = `drops to ${formatTemp(heat.minC)}`;
-    if (heat.availableHeatW === 0) return { ok: false, text: `No heating: ${coldest}` };
-    if (heat.availableHeatW < heat.neededHeatW) return { ok: false, text: `Heating too weak: ${coldest}` };
-    return { ok: false, text: `Heating is not on long enough: ${coldest}` };
+  const coldest = `drops to ${formatTemp(heat.minC)}`;
+  const upTo = `up to ${formatTemp(heat.maxC)}`;
+  switch (comfortOf(heat)) {
+    case "noHeating":
+      return { ok: false, text: `No heating: ${coldest}` };
+    case "weakHeating":
+      return { ok: false, text: `Heating too weak: ${coldest}` };
+    case "shortHeating":
+      return { ok: false, text: `Heating is not on long enough: ${coldest}` };
+    case "hot":
+      return { ok: false, text: `Gets too warm: ${upTo}${heat.availableCoolW > 0 ? ", cooling is too weak or not on long enough" : ""}` };
+    case "warm":
+      return { ok: true, text: `Warmer than wanted: ${upTo}` };
+    default:
+      return { ok: true, text: "Stays at the wanted temperature" };
   }
-  if (heat.maxC > heat.targetTempC + WARMER_C) {
-    const upTo = `up to ${formatTemp(heat.maxC)}`;
-    if (heat.maxC <= HOT_ROOM_C) return { ok: true, text: `Warmer than wanted: ${upTo}` };
-    return { ok: false, text: `Gets too warm: ${upTo}${heat.availableCoolW > 0 ? ", cooling is too weak or not on long enough" : ""}` };
-  }
-  return { ok: true, text: "Stays at the wanted temperature" };
 }
 
 const COOLING_HOURS = 96;
@@ -82,7 +81,7 @@ export function HeatResults({ project, result, dispatch }: Props) {
           formatMinute={formatTime}
           series={[
             { label: room.name, kind: "room", values: room.heat.tempC },
-            { label: "Wanted", kind: "wanted", values: room.heat.tempC.map(() => room.heat.targetTempC) },
+            { label: "Wanted", kind: "wanted", values: room.heat.wantedLowC },
             { label: "Outdoors", kind: "outside", values: result.outsideC },
           ]}
         />

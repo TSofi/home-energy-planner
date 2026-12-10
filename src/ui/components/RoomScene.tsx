@@ -24,20 +24,25 @@ import {
 } from "../../engine";
 import { groupOf } from "../../domain/catalog";
 import { HEIGHT_RANGE, WALL_RANGE } from "../../domain/validate";
-import { corners, movedTo, placeObjects, standingPlaces, type PlacedObject } from "../placement";
+import { otherBoxes } from "../openings";
+import { corners, movedTo, placeObjects, standingPlaces, type PlacedObject } from "../../domain/placement";
 import {
   SCENE,
+  SKY_HEIGHT,
   UPRIGHT,
+  beamThrough,
   depth,
   dragAlong,
   dragOnFloor,
   dragOnSurface,
   frameFor,
+  hull,
   isBack,
   outlineOn,
   project,
   projectVector,
   sunDirection,
+  sunInSky,
   sunPatch,
   temperatureColor,
   type Frame,
@@ -81,8 +86,12 @@ interface Props {
   /** What is going on in the room at the chosen time. */
   roomC: number;
   sun: SunPosition;
+  /** The way of the sun over the whole day. */
+  sunPath: SunPosition[];
   /** Direct sunlight, W/m²; 0 when overcast or not counted. */
   beam: number;
+  /** Share of the day without clouds, 0-1. */
+  clear: number;
   /** Share of full power by appliance id, 0-1. */
   running: Map<string, number>;
   adults: number;
@@ -98,6 +107,7 @@ export function RoomScene(props: Props) {
   const { room, topFaces, yaw, selection, roomC, sun, beam, running } = props;
   const svg = useRef<SVGSVGElement>(null);
   const floorClip = useId();
+  const skyId = useId();
   const [drag, setDrag] = useState<Drag | null>(null);
   // While a wall is dragged the picture keeps its scale, so the wall stays under the mouse.
   const frame: Frame = drag?.kind === "size" ? drag.view : frameFor(room);
@@ -299,7 +309,6 @@ export function RoomScene(props: Props) {
       .map((p, i): Point2 => [(p[0] + base[(i + 1) % 4][0]) / 2, (p[1] + base[(i + 1) % 4][1]) / 2])
       .reduce((a, b) => (depth(view, ...b) > depth(view, ...a) ? b : a));
     const [lx, ly] = isTable ? at([...front, o.z + o.h * 0.35]) : at([o.x, o.y, o.z + o.h]);
-    const label = o.mount === "ceiling" ? undefined : o.appliance.name;
     return (
       <g
         key={o.appliance.id}
@@ -316,9 +325,9 @@ export function RoomScene(props: Props) {
           return <polygon key={i} className={`side side${i % 2}`} points={points([low[i], low[(i + 1) % 4], high[(i + 1) % 4], high[i]])} />;
         })}
         <polygon className="top" points={points(high)} />
-        {(props.showNames || selected) && label && (
+        {(props.showNames || selected) && (
           <text className="object-name" x={lx} y={ly - 5} textAnchor="middle">
-            {label}
+            {o.appliance.name}
           </text>
         )}
       </g>
@@ -356,7 +365,44 @@ export function RoomScene(props: Props) {
     );
   };
 
-  const boxes = placed.filter((o) => o.mount !== "pool");
+  /** A lamp on a cord from a beam under the ceiling; the beam shows from every side that it hangs up there. */
+  const drawLamp = (o: PlacedObject) => {
+    const share = running.get(o.appliance.id) ?? 0;
+    const on = share > 0.005;
+    const selected = selection.kind === "object" && selection.id === o.appliance.id;
+    const ceiling = o.z + o.h;
+    const bottom = ceiling - Math.min(0.6, ceiling * 0.25);
+    const top = bottom + 0.2;
+    const [a, b] = beamThrough(room, o.x, o.y);
+    const [from, to] = [at([...a, ceiling]), at([...b, ceiling])];
+    const hook = at([o.x, o.y, ceiling]);
+    const [cx, cy] = at([o.x, o.y, bottom]);
+    const [tx, ty] = at([o.x, o.y, top]);
+    const wide = 0.24 * view.scale;
+    const narrow = 0.08 * view.scale;
+    const flat = Math.sqrt(1 - UPRIGHT * UPRIGHT);
+    return (
+      <g key={o.appliance.id} className={`scene-lamp ${on ? "on" : "off"} ${selected ? "selected" : ""}`} onPointerDown={start({ kind: "object", object: o })}>
+        <title>{`${o.appliance.name}: ${on ? "on" : "off now"}. Drag to move it.`}</title>
+        <line className="beam-edge" x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} />
+        <line className="beam" x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} />
+        <line className="cord" x1={hook[0]} y1={hook[1]} x2={tx} y2={ty} />
+        <path className="shade" d={`M${tx - narrow},${ty}L${cx - wide},${cy}A${wide},${wide * flat} 0 0 0 ${cx + wide},${cy}L${tx + narrow},${ty}A${narrow},${narrow * flat} 0 0 0 ${tx - narrow},${ty}Z`} />
+        {on && <ellipse className="bulb" cx={cx} cy={cy + wide * flat * 0.55} rx={wide * 0.45} ry={wide * 0.3} />}
+      </g>
+    );
+  };
+
+  /** Light of a lamp on the floor, under everything that stands there. */
+  const drawLampLight = (o: PlacedObject) => {
+    if ((running.get(o.appliance.id) ?? 0) <= 0.005) return null;
+    const [x, y] = at([o.x, o.y, 0]);
+    const radius = Math.min(1.4, Math.min(l, w) * 0.42) * view.scale;
+    return <ellipse key={o.appliance.id} className="lamp-light" cx={x} cy={y} rx={radius} ry={radius * Math.sqrt(1 - UPRIGHT * UPRIGHT)} />;
+  };
+
+  const boxes = placed.filter((o) => o.mount !== "pool" && o.mount !== "ceiling");
+  const lamps = placed.filter((o) => o.mount === "ceiling");
   const innerWalls = surfaces.filter((s) => s.inner && isBack(view, s));
   /** Behind one of the two walls that stick into an L-shaped room, as seen by the viewer. */
   const hiddenPart = (x: number, y: number) =>
@@ -457,11 +503,11 @@ export function RoomScene(props: Props) {
     sizeHandle("ceilingHeightM", topSpot, [0, 0, 1], 1, "height of the room"),
   ];
 
-  const sunAt = (() => {
-    const far = Math.min(420, SCENE.height) / view.scale;
-    const [x, y] = at([l / 2 + direction[0] * far, w / 2 + direction[1] * far, h / 2 + direction[2] * far]);
-    return [clamp(x, 40, SCENE.width - 40), clamp(y, 40, SCENE.height - 40)];
-  })();
+  const topAzimuth = compassDegrees(topFaces);
+  const sunAt = sunInSky(view, sun, topAzimuth);
+  const path = props.sunPath.map((p) => sunInSky(view, p, topAzimuth)).filter((p): p is Point2 => p !== null);
+  /** Orange light while the sun is near the horizon. */
+  const dusk = clamp(1 - Math.abs(sun.elevation - 2) / 9, 0, 1);
   const daylight = clamp((sun.elevation + 6) / 20, 0, 1);
   const floorShape = points(outline.map(([x, y]) => at([x, y, 0])));
 
@@ -472,7 +518,7 @@ export function RoomScene(props: Props) {
       viewBox={`0 0 ${SCENE.width} ${SCENE.height}`}
       role="group"
       aria-label={`3D view of ${room.name}, ${roomC.toFixed(1)} °C. Everything can also be changed in the fields next to it.`}
-      style={{ ["--daylight" as string]: percent(daylight), ["--room-color" as string]: temperatureColor(roomC) }}
+      style={{ ["--daylight" as string]: percent(daylight), ["--dusk" as string]: percent(dusk), ["--room-color" as string]: temperatureColor(roomC) }}
       onPointerDown={start({ kind: "turn" })}
       onPointerMove={onMove}
       onPointerUp={onUp}
@@ -481,14 +527,34 @@ export function RoomScene(props: Props) {
       <clipPath id={floorClip}>
         <polygon points={floorShape} />
       </clipPath>
-      <rect className="sky" width={SCENE.width} height={SCENE.height} />
-      {sun.elevation > 0 && (
-        <g className={beam > 0 ? "sun" : "sun hidden-sun"}>
-          <circle cx={sunAt[0]} cy={sunAt[1]} r={20} />
-          <circle className="glow" cx={sunAt[0]} cy={sunAt[1]} r={32} />
+      <linearGradient id={skyId} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" className="sky-top" />
+        <stop offset="1" className="sky-low" />
+      </linearGradient>
+      <rect width={SCENE.width} height={SKY_HEIGHT} fill={`url(#${CSS.escape(skyId)})`} />
+      {daylight < 0.35 && (
+        <g className="night-sky">
+          {[[90, 40], [190, 85], [300, 28], [420, 70], [530, 36], [640, 92], [700, 30], [850, 75]].map(([x, y]) => (
+            <circle key={x} cx={x} cy={y} r={1.6} />
+          ))}
+          <path d="M782,34a19,19 0 1 0 16,30a15,15 0 0 1 -16,-30Z" />
         </g>
       )}
-
+      {sunAt && path.length > 1 && <polyline className="sun-path" points={points(path)} />}
+      {sunAt && (
+        <g className={beam > 0 ? "sun" : "sun hidden-sun"}>
+          <circle className="glow" cx={sunAt[0]} cy={sunAt[1]} r={36} />
+          <circle cx={sunAt[0]} cy={sunAt[1]} r={19} />
+        </g>
+      )}
+      {props.clear < 0.75 && (
+        <g className="clouds">
+          {(props.clear < 0.35 ? [160, 400, 640, 810] : [250, 690]).map((x, i) => (
+            <path key={x} d={`M${x - 48},${78 + (i % 2) * 14}a16,16 0 0 1 6,-31a26,26 0 0 1 47,-9a20,20 0 0 1 36,12a15,15 0 0 1 -3,28Z`} />
+          ))}
+        </g>
+      )}
+      <rect className="ground" y={SKY_HEIGHT} width={SCENE.width} height={SCENE.height - SKY_HEIGHT} />
       <polygon className="scene-floor" points={floorShape} onPointerDown={start({ kind: "turn", select: { kind: "room" } })} />
       <g clipPath={`url(#${CSS.escape(floorClip)})`}>
         {floorHeating.length > 0 && (
@@ -513,24 +579,31 @@ export function RoomScene(props: Props) {
               : [],
           )}
       </g>
+      <g clipPath={`url(#${CSS.escape(floorClip)})`}>{lamps.map(drawLampLight)}</g>
       {placed.filter((o) => o.mount === "pool").map(drawPool)}
       {surfaces.filter((s) => !s.inner && s.kind === "wall").map((s) => drawSurface(s, "back"))}
       {surfaces.filter((s) => s.kind === "roof").map((s) => isBack(view, s) && drawSurface(s, "back"))}
       {things.filter((t) => hiddenPart(t.x, t.y)).map((t) => t.draw())}
       {innerWalls.map((s) => drawSurface(s, "back"))}
       {things.filter((t) => !hiddenPart(t.x, t.y)).map((t) => t.draw())}
+      {lamps.map(drawLamp)}
+      {beam > 0 &&
+        surfaces.flatMap((s) =>
+          room.walls[s.index].outside
+            ? room.walls[s.index].windows.map((win) => {
+                const spot = sunPatch(room, s, win, direction);
+                if (!spot) return null;
+                const glass = onWall(s, win.fromLeftCm / 100, win.sillCm / 100, win.widthCm / 100, win.heightCm / 100);
+                return <polygon key={win.id} className="sun-shaft" points={points(hull([...glass, ...spot.map(([x, y]) => at([x, y, 0]))]))} />;
+              })
+            : [],
+        )}
       {surfaces.map((s) => drawSurface(s, "front"))}
       {handles}
       {windowHandles()}
     </svg>
   );
 }
-
-/** Everything else on a wall that takes up space. */
-export const otherBoxes = (wall: Room["walls"][number], exceptId: string): Box[] => [
-  ...wall.windows.filter((o) => o.id !== exceptId),
-  ...wall.doors.filter((o) => o.id !== exceptId).map(doorBox),
-];
 
 /** The window after dragging it, or one of its corners, by `du` / `dv` centimetres. */
 export function dragWindow(s: Surface, old: RoomWindow, du: number, dv: number, corner?: Corner): RoomWindow {

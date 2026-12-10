@@ -95,8 +95,15 @@ function ovalWalls({ lengthM: l, widthM: w }: Plan): Point2[][] {
 }
 
 /** Outline of the floor, clockwise. */
-export const footprint = (room: Plan): Point2[] =>
-  room.shape.kind === "oval" ? ovalWalls(room).flatMap((wall) => wall.slice(0, -1)) : straightEdges(room).map((e) => e.from);
+export function footprint(room: Plan): Point2[] {
+  const known = outlines.get(room);
+  if (known) return known;
+  const made = room.shape.kind === "oval" ? ovalWalls(room).flatMap((wall) => wall.slice(0, -1)) : straightEdges(room).map((e) => e.from);
+  outlines.set(room, made);
+  return made;
+}
+/** Rooms are never changed in place, so an outline stays right for as long as its room exists. */
+const outlines = new WeakMap<Plan, Point2[]>();
 
 export function polygonArea(points: Point2[]): number {
   let twice = 0;
@@ -243,6 +250,14 @@ function curvedWall(side: Side, points: Point2[], height: number): Surface {
     facing: (u) => facingOf(partAt(u)),
     parts: points.slice(1).map((_, i) => ({ facing: facingOf(i), areaM2: (starts[i + 1] - starts[i]) * height })),
   };
+}
+
+/** Height of the ceiling or the sloped roof above a point of the floor. */
+export function ceilingAt(room: Room, x: number, y: number): number {
+  const roof = roomSurfaces(room).filter((s) => s.kind === "roof");
+  if (roof.length === 0 || !insidePolygon([x, y], footprint(room))) return room.ceilingHeightM;
+  const low = roof[0].point(0, 0)[2];
+  return low + (room.ceilingHeightM - low) * (1 - Math.abs((2 * y) / room.widthM - 1));
 }
 
 // ---------------------------------------------------------------------------

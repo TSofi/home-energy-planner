@@ -1,5 +1,6 @@
 import {
   boxesOverlap,
+  ceilingAt,
   doorBox,
   footprint,
   insidePolygon,
@@ -10,10 +11,9 @@ import {
   type Room,
   type Surface,
 } from "../engine";
-import { catalogItem, type Mount } from "../domain/catalog";
-import { ceilingAt } from "./room3d";
+import { catalogItem, type Mount } from "./catalog";
 
-/** Where every object of a room is drawn. Only the picture uses this: the heat calculation does not depend on it. */
+/** Where every object of a room stands. The picture shows it, and placeEffects.ts calculates what it changes. */
 export interface PlacedObject {
   appliance: Appliance;
   mount: Mount;

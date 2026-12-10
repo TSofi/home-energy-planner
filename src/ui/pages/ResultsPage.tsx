@@ -1,16 +1,27 @@
 import { useMemo, type ReactNode } from "react";
-import { formatTime, hasElectricity, isFurniture, simulateDay, type Project } from "../../engine";
+import { formatTime, hasElectricity, isFurniture, type Project } from "../../engine";
 import { SOURCE_LABELS, TYPE_LABELS } from "../../domain/catalog";
+import type { Simulation } from "../simulation/useSimulation";
 import type { ProjectAction } from "../state/projectReducer";
+import { AdvicePanel } from "../components/AdvicePanel";
 import { HeatResults } from "../components/HeatResults";
 import { InfoTip } from "../components/InfoTip";
 import { LoadCurveChart } from "../components/LoadCurveChart";
 import { formatHours, formatKWh, formatMoney, formatPercent, formatWatts } from "../format";
 
-export function ResultsPage({ project, dispatch }: { project: Project; dispatch: (action: ProjectAction) => void }) {
-  const result = useMemo(() => simulateDay(project), [project]);
+interface Props {
+  simulation: Simulation;
+  /** True while a newer result is being calculated. */
+  pending: boolean;
+  dispatch: (action: ProjectAction) => void;
+  onTry: (project: Project, what: string) => void;
+}
+
+export function ResultsPage({ simulation, pending, dispatch, onTry }: Props) {
+  const { project, result } = simulation;
   const electricity = hasElectricity(project.house);
   const { grid, solar } = project.house.electricity;
+  const stoves = project.house.floors.some((f) => f.rooms.some((r) => r.appliances.some((a) => a.fire && a.fire.daysPerWeek < 7)));
   const roomNames = new Map([["garden", "Garden"], ...result.rooms.map((r): [string, string] => [r.id, `${r.name} (${r.floorName})`])]);
   const energy = (x: { kWh: number; fuelKWh: number }) => x.kWh + x.fuelKWh;
   const appliances = result.appliances.filter((a) => !isFurniture(a.type)).sort((a, b) => energy(b) - energy(a));
@@ -29,7 +40,7 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
   );
 
   return (
-    <div className="page">
+    <div className={pending ? "page updating" : "page"} aria-busy={pending}>
       <section className="stats">
         {electricity && <Stat
           label="Electricity per day"
@@ -41,7 +52,9 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
           <Stat
             label="From your solar panels"
             value={formatKWh(result.solarKWh)}
-            note={`${formatKWh(result.solarUnusedKWh)} of it not used${grid ? `; ${formatKWh(result.gridKWh)} bought` : ""}`}
+            note={`${formatKWh(result.solarUnusedKWh)} of it ${
+              solar.sellPrice !== null && grid ? `sold for ${formatMoney(result.soldIncome)}` : "not used"
+            }${grid ? `; ${formatKWh(result.gridKWh)} bought` : ""}`}
           />
         )}
         {result.fuels.map((f) => (
@@ -60,7 +73,7 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
         <Stat
           label={`Cost per month (${result.daysPerMonth} days)`}
           value={formatMoney(result.monthlyCost)}
-          note="if every day is like this one"
+          note={stoves ? "counts the days with and without a fire" : "if every day is like this one"}
         />
         {electricity && <Stat
           label="Peak electric power"
@@ -75,6 +88,8 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
           }
         />}
       </section>
+
+      <AdvicePanel simulation={simulation} dispatch={dispatch} onTry={onTry} />
 
       {!grid && solar && result.shortMinutes > 0 && (
         <p className="banner error">
@@ -147,7 +162,7 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
                   <td className="num">{formatHours(a.onMinutes)}</td>
                   <td className="num">{formatKWh(energy(a))}</td>
                   <td className="num">{formatMoney(a.cost)}</td>
-                  <td className="num">{formatMoney(a.cost * result.daysPerMonth)}</td>
+                  <td className="num">{formatMoney(a.monthlyCost)}</td>
                   <td className="num">{formatPercent(energy(a), allKWh)}</td>
                 </tr>
               ))}
@@ -179,7 +194,7 @@ export function ResultsPage({ project, dispatch }: { project: Project; dispatch:
                   <td>{r.floorName}</td>
                   <td className="num">{formatKWh(energy(r))}</td>
                   <td className="num">{formatMoney(r.cost)}</td>
-                  <td className="num">{formatMoney(r.cost * result.daysPerMonth)}</td>
+                  <td className="num">{formatMoney(r.monthlyCost)}</td>
                   <td className="num">{formatPercent(energy(r), allKWh)}</td>
                 </tr>
               ))}

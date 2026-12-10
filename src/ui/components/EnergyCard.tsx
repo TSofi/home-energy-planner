@@ -13,14 +13,16 @@ import {
   type SolarPanels,
 } from "../../engine";
 import { SOURCE_LABELS } from "../../domain/catalog";
+import { DEFAULT_SELL_PRICE, SMART_SETBACK_C } from "../../domain/advice";
 import { newSolarPanels } from "../../domain/defaults";
 import { allRooms, roomsWithoutHeating } from "../../domain/heating";
-import { BATTERY_RANGE, EFFICIENCY_RANGE, SOLAR_RANGE } from "../../domain/validate";
+import { BATTERY_RANGE, EFFICIENCY_RANGE, SETBACK_RANGE, SOLAR_RANGE } from "../../domain/validate";
 import { COMPASS_LABELS } from "../glossary";
 import type { ProjectAction } from "../state/projectReducer";
 import { NumberField } from "./fields";
 import { InfoTip } from "./InfoTip";
 import { Select } from "./Select";
+import { SolarPlaceFinder } from "./SolarPlaceFinder";
 
 interface Props {
   project: Project;
@@ -80,17 +82,51 @@ export function EnergyCard({ project, dispatch }: Props) {
       {!hasElectricity(house) && <p className="no-electricity">No electricity: lamps, fridge and other electric objects do not work. Stoves and gas heaters do.</p>}
 
       {electricity.solar && (
-        <SolarRow solar={electricity.solar} grid={electricity.grid} onChange={(solar) => dispatch({ type: "setElectricity", patch: { solar } })} />
+        <SolarRow project={project} solar={electricity.solar} grid={electricity.grid} onChange={(solar) => dispatch({ type: "setElectricity", patch: { solar } })} />
       )}
       {heatSources.map((source) => (
         <SourceRow key={source.kind} source={source} used={usedBy(source.kind)} dispatch={dispatch} />
       ))}
       <MissingHeating project={project} dispatch={dispatch} />
+      <div className="smart-row">
+        <span className="label-row">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={house.smartHeating !== null}
+              onChange={(e) => dispatch({ type: "setSmartHeating", smartHeating: e.target.checked ? { setbackC: SMART_SETBACK_C } : null })}
+            />
+            Smart heating control
+          </label>
+          <InfoTip term="smartHeating" />
+        </span>
+        {house.smartHeating && (
+          <span className="use-fields">
+            <span>lowers empty rooms by</span>
+            <NumberField
+              label="Degrees lower in empty rooms"
+              hideLabel
+              unit="°C"
+              value={house.smartHeating.setbackC}
+              {...SETBACK_RANGE}
+              step={0.5}
+              onChange={(setbackC) => dispatch({ type: "setSmartHeating", smartHeating: { setbackC } })}
+            />
+          </span>
+        )}
+      </div>
     </section>
   );
 }
 
-function SolarRow({ solar, grid, onChange }: { solar: SolarPanels; grid: boolean; onChange: (solar: SolarPanels) => void }) {
+interface SolarProps {
+  project: Project;
+  solar: SolarPanels;
+  grid: boolean;
+  onChange: (solar: SolarPanels) => void;
+}
+
+function SolarRow({ project, solar, grid, onChange }: SolarProps) {
   return (
     <div className="source-row">
       <strong>Solar panels</strong>
@@ -98,11 +134,30 @@ function SolarRow({ solar, grid, onChange }: { solar: SolarPanels; grid: boolean
       <Select label="They face" value={solar.faces} options={COMPASS} labels={COMPASS_LABELS} onChange={(faces) => onChange({ ...solar, faces })} />
       <NumberField label="Slope" info="solarSlope" unit="°" value={solar.tiltDeg} min={0} max={90} onChange={(tiltDeg) => onChange({ ...solar, tiltDeg })} />
       <NumberField label="Battery" info="battery" unit="kWh" value={solar.batteryKWh} {...BATTERY_RANGE} onChange={(batteryKWh) => onChange({ ...solar, batteryKWh })} />
+      {grid && (
+        <span className="sell">
+          <span className="label-row">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={solar.sellPrice !== null}
+                onChange={(e) => onChange({ ...solar, sellPrice: e.target.checked ? DEFAULT_SELL_PRICE : null })}
+              />
+              Sell what is left over
+            </label>
+            <InfoTip term="sellSolar" />
+          </span>
+          {solar.sellPrice !== null && (
+            <NumberField label="Price for sold power" hideLabel unit="EUR per kWh" value={solar.sellPrice} min={0} step={0.01} onChange={(sellPrice) => onChange({ ...solar, sellPrice })} />
+          )}
+        </span>
+      )}
       <span className="muted small">
         {grid
           ? "The whole house uses the solar power first and buys the rest. To heat one room with solar power only, choose “Solar panels only” at its radiator."
           : "The house has only this electricity. At night it needs a battery."}
       </span>
+      <SolarPlaceFinder house={project.house} climate={project.climate} solar={solar} onChange={onChange} />
     </div>
   );
 }

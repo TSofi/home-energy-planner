@@ -57,7 +57,7 @@ const warm: Extra = { thermostat: true };
 export const CATALOG: readonly CatalogItem[] = [
   item(HEATING, "heater", "Radiator", 1500, "wall", [0.9, 0.12, 0.6], { ...warm, lift: 0.12 }),
   item(HEATING, "floor_heating", "Floor heating", 1000, "floor", [0, 0, 0], warm),
-  item(HEATING, "wood_stove", "Wood stove / fireplace", 5000, "wall", [0.6, 0.5, 1], { ...warm, schedule: EVENING }),
+  item(HEATING, "wood_stove", "Wood stove / fireplace", 0, "wall", [0.6, 0.5, 1], { schedule: [] }),
   item(HEATING, "gas_heater", "Portable gas heater", 3000, "free", [0.45, 0.4, 0.75], { ...warm, schedule: EVENING }),
   item(HEATING, "garage_heater", "Garage heater", 2000, "wall", [0.6, 0.35, 0.4], { ...warm, lift: -0.6 }),
   item(HEATING, "ac", "Air conditioner", 1200, "wall", [0.9, 0.22, 0.3], { ...warm, standbyW: 2, acMode: "cool", lift: -0.4 }),
@@ -103,7 +103,7 @@ export const TYPE_LABELS = Object.fromEntries([...CATALOG, { ...CUSTOM_ITEM, lab
 >;
 
 /** Things that can stand in the garden. */
-export const GARDEN_TYPES: readonly ApplianceType[] = ["pool", "lighting"];
+export const GARDEN_TYPES: readonly ApplianceType[] = ["lighting"];
 
 /** Heats or cools, uses energy for something else, or is only furniture. */
 export type ObjectGroup = "climate" | "energy" | "furniture";

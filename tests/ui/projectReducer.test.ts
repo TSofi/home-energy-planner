@@ -61,9 +61,28 @@ describe("projectReducer", () => {
     for (const id of ["r-garage", "r-bath", "r-living", "r-kids"]) expect(now.get(id)).toEqual(old.get(id));
   });
 
-  it("sets outdoor temperatures one at a time", () => {
-    const p = projectReducer(exampleProject(), { type: "setClimate", patch: { coldestC: -12 } });
-    expect(p.climate).toMatchObject({ coldestC: -12, warmestC: 6, groundC: 10 });
+  it("the warmest hours follow from the season and the temperature", () => {
+    const set = (patch: object) => projectReducer(exampleProject(), { type: "setClimate", patch }).climate;
+    expect(set({ coldestC: -12 })).toMatchObject({ coldestC: -12, warmestC: 6, groundC: 10, warmFrom: "14:00", warmTo: "16:00" });
+    expect(set({ season: "summer" })).toMatchObject({ warmFrom: "12:00", warmTo: "18:00" });
+    // +40 °C for 9 hours.
+    expect(set({ warmestC: 40 })).toMatchObject({ warmFrom: "10:30", warmTo: "19:30" });
+  });
+
+  it("adds a pool outside, in a room where it fits, or in a new pool room", () => {
+    const add = (place: Parameters<typeof projectReducer>[1] extends infer A ? (A extends { type: "addPool"; place: infer P } ? P : never) : never) => {
+      const p = projectReducer(exampleProject(), { type: "addPool", place });
+      const check = validateProject(p);
+      expect(check.ok ? [] : check.errors).toEqual([]);
+      return p.house;
+    };
+    expect(add("garden").garden.map((a) => a.type)).toEqual(["pool"]);
+    const basement = add("basement").floors.find((f) => f.level < 0)!;
+    expect(basement.rooms[0].appliances.map((a) => [a.type, a.source])).toEqual([["pool", "gas"], ["heater", "gas"]]);
+    expect(add("ground").floors).toHaveLength(2);
+    const small = add({ roomId: "r-living" }).floors[0].rooms[1].appliances.at(-1)!.pool!;
+    expect(small.lengthM).toBeLessThan(6);
+    expect(small.widthM).toBeLessThan(4);
   });
 
   it("copies walls with their windows: new ids, and made to fit a smaller room", () => {

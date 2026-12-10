@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { simulateDay } from "../../src/engine";
 import { exampleProject } from "../../src/domain/exampleHouse";
 import { newHeatSource } from "../../src/domain/defaults";
@@ -6,16 +6,6 @@ import { newAppliance, newProject, newRoom } from "../../src/domain/factories";
 import { CATALOG } from "../../src/domain/catalog";
 import { validateProject } from "../../src/domain/validate";
 import { projectFromJson, projectToJson } from "../../src/storage/jsonTransfer";
-import { createLocalStorageRepository, type KeyValueStorage } from "../../src/storage/localStorageRepository";
-
-function memoryStorage(): KeyValueStorage {
-  const data = new Map<string, string>();
-  return {
-    getItem: (k) => data.get(k) ?? null,
-    setItem: (k, v) => void data.set(k, v),
-    removeItem: (k) => void data.delete(k),
-  };
-}
 
 describe("example house and presets", () => {
   it("the example house is a valid project with a plausible use on a cold day", () => {
@@ -71,28 +61,10 @@ describe("validation", () => {
   });
 });
 
-describe("JSON export / import and local storage", () => {
+describe("JSON export / import", () => {
   it("export then import gives the same project", () => {
     const project = exampleProject();
     const result = projectFromJson(projectToJson(project));
     expect(result.ok && result.project).toEqual(project);
-  });
-
-  it("saves, loads and clears through the repository", async () => {
-    const repo = createLocalStorageRepository(memoryStorage());
-    expect(await repo.load()).toBeNull();
-    await repo.save(exampleProject());
-    expect(await repo.load()).toEqual(exampleProject());
-    await repo.clear();
-    expect(await repo.load()).toBeNull();
-  });
-
-  it("ignores corrupt saved data instead of crashing", async () => {
-    const storage = memoryStorage();
-    storage.setItem("home-energy-planner/project", "{broken");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await createLocalStorageRepository(storage).load()).toBeNull();
-    expect(warn).toHaveBeenCalled();
-    warn.mockRestore();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   COMPASS,
   DOOR_KINDS,
@@ -6,20 +6,20 @@ import {
   INSULATION_LEVELS,
   SHADE_TYPES,
   boxesOverlap,
-  fitBox,
   fitDoor,
   fitWindow,
+  outdoorCurve,
   formatTime,
   heatBalance,
-  heatPerWatt,
   isFurniture,
   reshape,
   roomArea,
   roomSurfaces,
   scheduleMask,
-  simulateDay,
   sunDay,
   wallCompass,
+  daylightHours,
+  sunPosition,
   wallLengthCm,
   freeHeightCm,
   type Appliance,
@@ -35,6 +35,7 @@ import {
 } from "../../engine";
 import { TYPE_LABELS } from "../../domain/catalog";
 import { newDoor, newWindow } from "../../domain/defaults";
+import { placeNote } from "../../domain/placeEffects";
 import { HEIGHT_RANGE, LOW_WALL_RANGE, PEOPLE_RANGE, ROOM_RANGE, WALL_RANGE } from "../../domain/validate";
 import { AddObjectButton } from "../components/AddObjectDialog";
 import { NumberField, TextField } from "../components/fields";
@@ -42,26 +43,31 @@ import { comfortText } from "../components/HeatResults";
 import { InfoTip } from "../components/InfoTip";
 import { ModelOptionsBar } from "../components/ModelOptionsBar";
 import { HeatShareField, PoolFields, SourceField, WhenField } from "../components/ObjectFields";
-import { RoomScene, otherBoxes, type Selection } from "../components/RoomScene";
-import { ScheduleEditor } from "../components/ScheduleEditor";
+import { RoomScene, type Selection } from "../components/RoomScene";
 import { Select } from "../components/Select";
 import { TemperatureChart } from "../components/TemperatureChart";
+import { TimesField } from "../components/TimesField";
 import { formatKWh, formatTemp, formatWatts } from "../format";
 import { COMPASS_LABELS, DOOR_LABELS, GLASS_LABELS, INSULATION_LABELS, INSULATION_NOTES, SHADE_LABELS } from "../glossary";
-import { movedTo, placeObjects } from "../placement";
+import { otherBoxes, placeForDoor, placeForWindow, wallFor } from "../openings";
+import { movedTo, placeObjects } from "../../domain/placement";
 import { yawFacing } from "../room3d";
+import type { Simulation } from "../simulation/useSimulation";
 import type { ProjectAction } from "../state/projectReducer";
 import { surfaceTitle } from "../surfaceNames";
 
 interface Props {
   project: Project;
   dispatch: (action: ProjectAction) => void;
+  /** Calculated in the background; null until the first result is there. */
+  simulation: Simulation | null;
+  pending: boolean;
   roomId: string | null;
   onRoom: (roomId: string) => void;
 }
 
 /** 3D view of one room: change it directly in the picture and watch the day go by. */
-export function RoomPage({ project, dispatch, roomId, onRoom }: Props) {
+export function RoomPage({ project, dispatch, simulation, pending, roomId, onRoom }: Props) {
   const rooms = project.house.floors.flatMap((f) => f.rooms.map((room) => ({ room, floor: f })));
   const current = rooms.find((r) => r.room.id === roomId) ?? rooms[0];
   if (!current) {
@@ -90,26 +96,15 @@ export function RoomPage({ project, dispatch, roomId, onRoom }: Props) {
         </label>
         <ModelOptionsBar options={project.options} dispatch={dispatch} />
       </section>
-      <RoomSimulation key={current.room.id} room={current.room} project={project} dispatch={dispatch} />
+      <RoomSimulation key={current.room.id} room={current.room} project={project} simulation={simulation} pending={pending} dispatch={dispatch} />
     </div>
   );
 }
 
 const DAY_SECONDS = 24;
-/** The calculation waits until the mouse rests this long, so dragging stays smooth. */
-const SETTLE_MS = 120;
+type SimulationProps = Pick<Props, "project" | "simulation" | "pending" | "dispatch"> & { room: Room };
 
-/** The value as it was when it last stayed the same for a moment. */
-function useSettled<T>(value: T): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [value]);
-  return settled;
-}
-
-function RoomSimulation({ room, project, dispatch }: { room: Room; project: Project; dispatch: Props["dispatch"] }) {
+function RoomSimulation({ room, project, simulation, pending, dispatch }: SimulationProps) {
   const surfaces = roomSurfaces(room);
   const { topFaces } = project.house;
   const [selection, setSelection] = useState<Selection>({ kind: "room" });
@@ -119,15 +114,19 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
   const [showNames, setShowNames] = useState(() => window.innerWidth > 600); // too crowded on a phone
   const [history, setHistory] = useState<Room[]>([]);
 
-  const simulated = useSettled(project);
-  const result = useMemo(() => simulateDay(simulated), [simulated]);
   const sunMinutes = useMemo(() => sunDay(project.climate), [project.climate]);
-  const heat = result.rooms.find((r) => r.id === room.id)?.heat;
-  const balance = useMemo(
-    () => heatBalance(simulated.house, result, simulated.climate.groundC, room.id, minute),
-    [simulated, result, room.id, minute],
+  const outsideC = useMemo(() => outdoorCurve(project.climate), [project.climate]);
+  const sunPath = useMemo(
+    () => Array.from({ length: 96 }, (_, i) => sunPosition(project.climate.season, i * 15)),
+    [project.climate.season],
   );
-  const running = new Map(result.appliances.filter((a) => a.roomId === room.id).map((a) => [a.id, a.share[minute]]));
+  const heat = simulation?.result.rooms.find((r) => r.id === room.id)?.heat;
+  const balance = useMemo(
+    () => (simulation ? heatBalance(simulation.project.house, simulation.result, simulation.project.climate.groundC, room.id, minute) : []),
+    [simulation, room.id, minute],
+  );
+  const here = simulation?.result.appliances.filter((a) => a.roomId === room.id) ?? [];
+  const running = new Map(here.map((a) => [a.id, a.share[minute]]));
   const present = project.options.people && scheduleMask(room.people.schedule)[minute] === 1;
 
   useEffect(() => {
@@ -136,7 +135,7 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
     return () => clearInterval(timer);
   }, [playing]);
 
-  const remember = () => setHistory((h) => [...h.slice(-49), room]);
+  const remember = useCallback(() => setHistory((h) => [...h.slice(-49), room]), [room]);
   const change = (patch: Partial<Omit<Room, "id">>) => dispatch({ type: "updateRoom", roomId: room.id, patch });
   const edit = (patch: Partial<Omit<Room, "id">>) => {
     remember();
@@ -151,6 +150,25 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
     setSelection(next);
     if ("wall" in next && surfaces[next.wall]) setYaw(yawFacing(surfaces[next.wall]));
   };
+  /** The wall that is selected, or that the selected window or door is in. */
+  const chosenWall = "wall" in selection ? selection.wall : null;
+  const forWindow = wallFor(room, chosenWall, placeForWindow);
+  const forDoor = wallFor(room, chosenWall, placeForDoor);
+  const setWall = (index: number, wall: Room["walls"][number]) => edit({ walls: room.walls.map((w, i) => (i === index ? wall : w)) });
+  const addWindow = () => {
+    const { surface, box } = forWindow!;
+    const wall = room.walls[surface.index];
+    const window = newWindow(box);
+    setWall(surface.index, { ...wall, windows: [...wall.windows, window] });
+    show({ kind: "window", wall: surface.index, id: window.id });
+  };
+  const addDoor = () => {
+    const { surface, box } = forDoor!;
+    const wall = room.walls[surface.index];
+    const door = newDoor(wall.outside ? "front" : "inside", { widthCm: box.widthCm, heightCm: box.heightCm, fromLeftCm: box.fromLeftCm });
+    setWall(surface.index, { ...wall, doors: [...wall.doors, door] });
+    show({ kind: "door", wall: surface.index, id: door.id });
+  };
   const addObject = (appliance: Appliance) => {
     remember();
     dispatch({ type: "addAppliance", roomId: room.id, appliance });
@@ -164,10 +182,21 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
     <div className="room-layout">
       <div className="room-main">
         <section className="card scene-card">
+          <div className="add-bar" role="group" aria-label="Add to this room">
+            <span>Add:</span>
+            <button type="button" className="button secondary" disabled={!forWindow} onClick={addWindow} title={forWindow ? undefined : "Only walls with outdoors behind them can have windows"}>
+              + Window
+            </button>
+            <button type="button" className="button secondary" disabled={!forDoor} onClick={addDoor}>
+              + Door
+            </button>
+            <AddObjectButton house={project.house} roomName={room.name || "the room"} onAdd={addObject} label="+ Object" />
+          </div>
           <div className="scene-status" aria-live="off">
             <strong>{formatTime(minute)}</strong>
             <span>Room {heat ? formatTemp(heat.tempC[minute]) : "–"}</span>
-            <span>Outdoors {formatTemp(result.outsideC[minute])}</span>
+            <span>Outdoors {formatTemp(outsideC[minute])}</span>
+            {pending && <span className="calculating">Calculating…</span>}
             <span className="spacer" />
             <label className="check">
               <input type="checkbox" checked={showNames} onChange={(e) => setShowNames(e.target.checked)} />
@@ -195,7 +224,9 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
             showNames={showNames}
             roomC={heat?.tempC[minute] ?? room.targetTempC}
             sun={sunMinutes[minute]}
+            sunPath={sunPath}
             beam={project.options.sun ? sunMinutes[minute].beam : 0}
+            clear={Math.min(1, project.climate.sunshineHours / daylightHours(project.climate.season))}
             running={running}
             adults={present ? room.people.adults : 0}
             children={present ? room.people.children : 0}
@@ -239,8 +270,8 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
               onPick={(m) => setMinute(Math.min(1435, Math.round(m / 5) * 5))}
               series={[
                 { label: room.name || "Room", kind: "room", values: heat.tempC },
-                { label: "Wanted", kind: "wanted", values: heat.tempC.map(() => heat.targetTempC) },
-                { label: "Outdoors", kind: "outside", values: result.outsideC },
+                { label: "Wanted", kind: "wanted", values: heat.wantedLowC },
+                { label: "Outdoors", kind: "outside", values: outsideC },
               ]}
             />
             <p className={comfort!.ok ? undefined : "warning"}>
@@ -281,11 +312,10 @@ function RoomSimulation({ room, project, dispatch }: { room: Room; project: Proj
                 </PartButton>
               ))}
             </span>
-            <AddObjectButton house={project.house} roomName={room.name || "the room"} onAdd={addObject} />
           </nav>
-          <PartEditor room={room} house={project.house} selection={selection} onSelect={show} edit={edit} dispatch={dispatch} />
+          <PartEditor room={room} project={project} house={project.house} selection={selection} onSelect={show} edit={edit} dispatch={dispatch} />
         </section>
-        <BalanceCard items={balance} minute={minute} objects={room.appliances.map((a) => ({ name: a.name, type: a.type, watts: (running.get(a.id) ?? 0) * a.powerW * heatPerWatt(a) }))} />
+        <BalanceCard items={balance} minute={minute} objects={here.map((a) => ({ name: a.name, type: a.type, watts: a.share[minute] * a.fullHeatW }))} />
       </div>
     </div>
   );
@@ -300,6 +330,7 @@ function PartButton({ active, onClick, children }: { active: boolean; onClick: (
 }
 
 interface EditorProps {
+  project: Project;
   room: Room;
   house: House;
   selection: Selection;
@@ -445,12 +476,12 @@ function WholeRoomEditor({ room, house, edit }: EditorProps) {
         <NumberField label="Adults" value={people.adults} {...PEOPLE_RANGE} integer onChange={(adults) => edit({ people: { ...people, adults } })} />
         <NumberField label="Children" value={people.children} {...PEOPLE_RANGE} integer onChange={(children) => edit({ people: { ...people, children } })} />
       </div>
-      <ScheduleEditor schedule={people.schedule} emptyText="Nobody is ever here" onChange={(schedule) => edit({ people: { ...people, schedule } })} />
+      <TimesField label="When they are here" schedule={people.schedule} onChange={({ schedule }) => edit({ people: { ...people, schedule } })} />
     </div>
   );
 }
 
-function ObjectEditor({ room, house, appliance, onSelect, edit }: EditorProps & { appliance: Appliance }) {
+function ObjectEditor({ project, room, house, appliance, onSelect, edit }: EditorProps & { appliance: Appliance }) {
   const update = (patch: Partial<Omit<Appliance, "id">>) =>
     edit({ appliances: room.appliances.map((a) => (a.id === appliance.id ? { ...a, ...patch } : a)) });
   const props = { appliance, house, update };
@@ -465,19 +496,26 @@ function ObjectEditor({ room, house, appliance, onSelect, edit }: EditorProps & 
       {!isFurniture(appliance.type) && (
         <>
           <SourceField {...props} />
-          <NumberField
-            label={appliance.type === "pool" ? "Power of the heater" : "Power"}
-            info="power"
-            unit="W"
-            value={appliance.powerW}
-            min={0}
-            step={10}
-            onChange={(powerW) => update({ powerW })}
-          />
+          {appliance.type !== "wood_stove" && (
+            <NumberField
+              label={appliance.type === "pool" ? "Power of the heater" : "Power"}
+              info="power"
+              unit="W"
+              value={appliance.powerW}
+              min={0}
+              step={10}
+              onChange={(powerW) => update({ powerW })}
+            />
+          )}
           {appliance.type === "other" && <HeatShareField {...props} />}
           <WhenField {...props} />
           {appliance.type === "pool" && <PoolFields {...props} />}
         </>
+      )}
+      {placeNote(project, room, appliance) && (
+        <p className="place-note small">
+          {placeNote(project, room, appliance)} <InfoTip term="place" />
+        </p>
       )}
       <div className="editor-actions">
         {canTurn && (
@@ -501,7 +539,7 @@ function ObjectEditor({ room, house, appliance, onSelect, edit }: EditorProps & 
   );
 }
 
-function WallEditor({ room, house, surface, onSelect, edit, dispatch }: EditorProps & { surface: Surface }) {
+function WallEditor({ room, house, surface, edit, dispatch }: EditorProps & { surface: Surface }) {
   const wall = room.walls[surface.index];
   const { topFaces } = house;
   const roof = surface.kind === "roof";
@@ -510,24 +548,11 @@ function WallEditor({ room, house, surface, onSelect, edit, dispatch }: EditorPr
   const key = surface.side % 2 === 0 ? "lengthM" : "widthM";
   const whole = room.shape.kind !== "oval" && Math.abs(surface.lengthM - room[key]) < 0.001;
 
-  /** First free place from the left. */
-  const freePlace = (widths: number[], heightCm: number, sillCm: number) => {
-    for (const widthCm of widths) {
-      for (let fromLeftCm = 20; fromLeftCm + widthCm <= wallLengthCm(surface); fromLeftCm += 10) {
-        const box = fitBox({ widthCm, heightCm, fromLeftCm, sillCm }, surface);
-        if (!otherBoxes(wall, "").some((o) => boxesOverlap(o, box))) return box;
-      }
-    }
-    return null;
-  };
-  const windowPlace = freePlace([140, 100, 60, 30], roof ? 120 : 130, roof ? 60 : 90);
-  const doorPlace = roof ? null : freePlace(wall.outside ? [100, 80] : [80, 70], 200, 0);
-
   const setOutside = (outside: boolean) =>
     setWall({
       outside,
       windows: outside ? wall.windows : [],
-      doors: wall.doors.map((d) => ({ ...d, kind: outside ? ("front" as const) : ("inside" as const) })),
+      doors: wall.doors.map(({ leadsTo: _, open: __, ...d }) => ({ ...d, kind: outside ? ("front" as const) : ("inside" as const) })),
     });
 
   return (
@@ -572,37 +597,7 @@ function WallEditor({ room, house, surface, onSelect, edit, dispatch }: EditorPr
           <InfoTip term="outsideWalls" />
         </span>
       )}
-      <div className="editor-actions">
-        {wall.outside && (
-          <button
-            type="button"
-            className="button secondary"
-            disabled={!windowPlace}
-            onClick={() => {
-              const window = newWindow(windowPlace!);
-              setWall({ ...wall, windows: [...wall.windows, window] });
-              onSelect({ kind: "window", wall: surface.index, id: window.id });
-            }}
-          >
-            + Add window
-          </button>
-        )}
-        {!roof && (
-          <button
-            type="button"
-            className="button secondary"
-            disabled={!doorPlace}
-            onClick={() => {
-              const { widthCm, heightCm, fromLeftCm } = doorPlace!;
-              const door = newDoor(wall.outside ? "front" : "inside", { widthCm, heightCm, fromLeftCm });
-              setWall({ ...wall, doors: [...wall.doors, door] });
-              onSelect({ kind: "door", wall: surface.index, id: door.id });
-            }}
-          >
-            + Add door
-          </button>
-        )}
-      </div>
+      <p className="muted small">Use “+ Window” and “+ Door” above the picture to add one to this wall.</p>
       {!wall.outside && <p className="muted small">There is another room behind it, so it has no windows.</p>}
     </div>
   );
@@ -677,7 +672,7 @@ function DoorEditor({ room, house, surface, door, onSelect, edit }: EditorProps 
       {wall.outside ? (
         <Select label="Kind" info="doorKind" value={door.kind} options={DOOR_KINDS.filter((k) => k !== "inside")} labels={DOOR_LABELS} onChange={changeKind} />
       ) : (
-        <p className="muted small">Leads to another room.</p>
+        <DoorTarget room={room} house={house} door={door} update={update} />
       )}
       <div className="field-grid">
         <NumberField label="Width" unit="cm" value={door.widthCm} min={50} max={length} integer onChange={(widthCm) => update({ widthCm })} />
@@ -705,6 +700,32 @@ function DoorEditor({ room, house, surface, door, onSelect, edit }: EditorProps 
         Delete door
       </button>
     </div>
+  );
+}
+
+/** Which room is behind an inside door, and whether it is usually open. */
+function DoorTarget({ room, house, door, update }: { room: Room; house: House; door: Door; update: (patch: Partial<Door>) => void }) {
+  const own = house.floors.find((f) => f.rooms.some((x) => x.id === room.id));
+  // Rooms on the same floor first; another floor can be reached over the stairs.
+  const floors = [...house.floors].sort((a, b) => Number(b === own) - Number(a === own));
+  const others = floors.flatMap((f) => f.rooms.filter((x) => x.id !== room.id).map((x) => ({ id: x.id, label: f === own ? x.name : `${x.name} (${f.name})` })));
+  return (
+    <>
+      <Select
+        label="It leads to"
+        info="openDoor"
+        value={door.leadsTo ?? ""}
+        options={["", ...others.map((o) => o.id)]}
+        labels={{ "": "Not chosen", ...Object.fromEntries(others.map((o) => [o.id, o.label])) }}
+        onChange={(id) => update(id ? { leadsTo: id } : { leadsTo: undefined, open: undefined })}
+      />
+      {door.leadsTo && (
+        <label className="check">
+          <input type="checkbox" checked={door.open === true} onChange={(e) => update({ open: e.target.checked })} />
+          Usually open
+        </label>
+      )}
+    </>
   );
 }
 

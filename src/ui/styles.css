@@ -274,17 +274,16 @@ input[type="number"] {
   position: relative;
 }
 
-.menu summary {
-  list-style: none;
+.menu-items.right {
+  right: 0;
 }
 
-.menu summary::-webkit-details-marker {
-  display: none;
+.menu-items.left {
+  left: 0;
 }
 
 .menu-items {
   position: absolute;
-  right: 0;
   top: calc(100% + 4px);
   z-index: 10;
   background: var(--surface);
@@ -916,6 +915,253 @@ h3 {
   stroke-width: 2;
 }
 
+.calculating {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text-2);
+}
+
+.calculating::before {
+  content: "";
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: turn 0.8s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.updating .stats {
+  opacity: 0.55;
+}
+
+.more-weather {
+  margin-top: 0.75rem;
+}
+
+.more-weather .field {
+  margin-top: 0.5rem;
+}
+
+.pool-line,
+.pool-question,
+.solar-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 1rem;
+}
+
+.pool-line {
+  align-items: center;
+  margin: 0 0 0.75rem;
+}
+
+.pool-question .button {
+  align-self: flex-end;
+}
+
+.sell,
+.fire-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.add-bar .button {
+  align-self: center;
+}
+
+.verdicts,
+.ideas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.verdicts li {
+  padding: 0.25rem 0;
+}
+
+.grade {
+  display: inline-block;
+  min-width: 3.4rem;
+  margin-right: 0.6rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 650;
+  text-align: center;
+  border: 1px solid var(--border);
+}
+
+.grade.good {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
+
+.grade.fair {
+  background: color-mix(in srgb, var(--warning) 18%, var(--surface));
+}
+
+.grade.poor {
+  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
+}
+
+.solar-note {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.solar-note .button {
+  align-self: center;
+}
+
+.advice h3 {
+  margin: 1rem 0 0.25rem;
+}
+
+.ideas li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.ideas li:first-child {
+  border-top: 0;
+}
+
+.ideas .button {
+  align-self: center;
+}
+
+.effect {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 0.9rem;
+}
+
+.effect .good {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+@media (max-width: 600px) {
+  .ideas li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ideas li > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .effect {
+    align-items: flex-start;
+  }
+}
+
+.menu-items {
+  min-width: 16rem;
+  max-height: 75vh;
+  overflow-y: auto;
+}
+
+.menu-title {
+  padding: 0.5rem 0.75rem 0.2rem;
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+
+.menu-title:not(:first-child) {
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.menu-items button[aria-current="true"] {
+  font-weight: 650;
+}
+
+.danger-text {
+  color: var(--danger);
+}
+
+.house-button {
+  border: 0;
+  padding: 0.1rem 0.4rem 0.1rem 0;
+  background: none;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.house-button:hover {
+  color: var(--accent);
+}
+
+.solar-finder {
+  flex-basis: 100%;
+}
+
+.finder-box {
+  margin-top: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.finder-box p {
+  margin: 0.6rem 0;
+}
+
+.smart-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.now {
+  color: var(--text-2);
+}
+
+.place-note {
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+
+.part-editor .place-note {
+  margin: 0;
+}
+
 /* ---- Room view ------------------------------------------------------- */
 
 .room-layout {
@@ -986,8 +1232,16 @@ h3 {
   cursor: grabbing;
 }
 
-.room-scene .sky {
-  fill: color-mix(in srgb, #cfe4f3 var(--daylight), #3a4963);
+.room-scene .sky-top {
+  stop-color: color-mix(in srgb, #6fb0e6 var(--daylight), #14203c);
+}
+
+.room-scene .sky-low {
+  stop-color: color-mix(in srgb, #f3a35c var(--dusk), color-mix(in srgb, #dceefa var(--daylight), #2b3a5c));
+}
+
+.room-scene .ground {
+  fill: color-mix(in srgb, #b9cfa3 var(--daylight), #35463f);
 }
 
 .room-scene .sun {
@@ -995,11 +1249,82 @@ h3 {
 }
 
 .room-scene .sun .glow {
-  opacity: 0.3;
+  opacity: 0.35;
 }
 
 .room-scene .hidden-sun {
-  fill: #b9c0c6;
+  fill: #d5dade;
+}
+
+.sun-path {
+  fill: none;
+  stroke: #fff3b8;
+  stroke-width: 2;
+  stroke-dasharray: 2 7;
+  stroke-linecap: round;
+  opacity: 0.8;
+}
+
+.clouds {
+  fill: color-mix(in srgb, #ffffff var(--daylight), #5b6780);
+  opacity: 0.88;
+}
+
+.night-sky {
+  fill: #f4f0d5;
+}
+
+.sun-shaft {
+  fill: #ffe98a;
+  opacity: 0.2;
+  pointer-events: none;
+}
+
+.scene-lamp {
+  cursor: move;
+  touch-action: none;
+}
+
+.scene-lamp .beam-edge {
+  stroke: #6b4f33;
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.scene-lamp .beam {
+  stroke: #b48a5e;
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.scene-lamp .cord {
+  stroke: #33302c;
+  stroke-width: 2;
+}
+
+.scene-lamp .shade {
+  fill: #e7e3da;
+  stroke: #4c4a45;
+  stroke-width: 1.5;
+}
+
+.scene-lamp.on .shade {
+  fill: #ffe08a;
+}
+
+.scene-lamp .bulb {
+  fill: #fffbe3;
+}
+
+.lamp-light {
+  fill: #ffe27a;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.scene-lamp.selected .shade {
+  stroke: #1f6f4a;
+  stroke-width: 4;
 }
 
 .scene-floor {
@@ -1109,7 +1434,7 @@ h3 {
 }
 
 .scene-window .glass {
-  fill: #a9d4f0;
+  fill: color-mix(in srgb, #a9d4f0 var(--daylight), #2c3b5e);
   stroke: #ffffff;
   stroke-width: 4;
   cursor: move;
@@ -1124,7 +1449,6 @@ h3 {
 }
 
 .scene-window.front .glass {
-  fill: #a9d4f0;
   fill-opacity: 0.25;
   stroke: #3b7ea8;
   stroke-width: 1.5;

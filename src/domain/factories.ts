@@ -12,7 +12,7 @@ import {
   type Room,
 } from "../engine";
 import { CUSTOM_ITEM, catalogItem } from "./catalog";
-import { DEFAULT_CLIMATE, DEFAULT_OPTIONS, newDoor, newPool, newWindow, nobody } from "./defaults";
+import { DEFAULT_CLIMATE, DEFAULT_OPTIONS, newDoor, newFire, newPool, newWindow, nobody } from "./defaults";
 import { newId } from "./ids";
 
 export const DEFAULT_PRICE_PER_KWH = 0.3;
@@ -88,6 +88,7 @@ export function newAppliance(type: ApplianceType): Appliance {
     ...(item.thermostat !== undefined && { thermostat: item.thermostat }),
     ...(item.acMode !== undefined && { acMode: item.acMode }),
     ...(type === "pool" && { pool: newPool() }),
+    ...(type === "wood_stove" && { fire: newFire() }),
     ...(item === CUSTOM_ITEM && { heatShare: 1 }),
   };
 }
@@ -104,6 +105,7 @@ export function newProject(): Project {
       topFaces: "N",
       electricity: { grid: true, solar: null },
       heatSources: [],
+      smartHeating: null,
       floors: [newFloor(0)],
       garden: [],
     },

@@ -8,7 +8,7 @@ interface Props {
 }
 
 /** Edits the list of daily on-periods of one appliance. */
-export function ScheduleEditor({ schedule, onChange, emptyText = "Always off (standby only)" }: Props) {
+export function ScheduleEditor({ schedule, onChange, emptyText = "Never" }: Props) {
   const update = (index: number, patch: Partial<TimeRange>) =>
     onChange(schedule.map((range, i) => (i === index ? { ...range, ...patch } : range)));
 
@@ -31,10 +31,7 @@ export function ScheduleEditor({ schedule, onChange, emptyText = "Always off (st
       })}
       <span className="schedule-actions">
         <button type="button" className="link-button" onClick={() => onChange([...schedule, { start: "12:00", end: "13:00" }])}>
-          + period
-        </button>
-        <button type="button" className="link-button" onClick={() => onChange([{ start: "00:00", end: "24:00" }])}>
-          all day
+          + another time
         </button>
       </span>
     </div>

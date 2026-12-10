@@ -137,11 +137,57 @@ function kettleV3ToV4(appliance: Obj): Obj {
   }
 }
 
+/**
+ * Version 5 describes wood stoves by the kilos of wood instead of watts. The
+ * amount is chosen so that the fire gives the same power at the same time; it is
+ * lit every day as before. Solar power was not sold before.
+ */
+function v4ToV5(project: Obj): Obj {
+  const house = project.house;
+  if (!isObject(house)) return { ...project, schemaVersion: 5 };
+  const sources = Array.isArray(house.heatSources) ? house.heatSources.filter(isObject) : [];
+  const stove = (a: Obj): Obj => {
+    if (a.type !== "wood_stove") return a;
+    let start = "17:00";
+    let minutes = 0;
+    try {
+      const ranges = a.schedule as TimeRange[];
+      minutes = scheduleMask(ranges).reduce((sum, on) => sum + on, 0);
+      if (ranges.length > 0) start = ranges[0].start;
+    } catch {
+      return a; // The validation reports the broken time.
+    }
+    const source = sources.find((s) => s.kind === a.source);
+    const perKg = (a.source === "pellets" ? 4.8 : 4.1) * (isNumber(source?.efficiency) ? source.efficiency : 0.7);
+    const hours = Math.max(0.5, minutes / 60);
+    const woodKg = isNumber(a.powerW) ? Math.min(500, Math.round((a.powerW / 1000) * (hours / perKg) * 10) / 10) : 6;
+    const { thermostat: _, ...rest } = a;
+    return { ...rest, powerW: 0, standbyW: 0, schedule: [], fire: { start, hours, woodKg, daysPerWeek: minutes > 0 ? 7 : 0 } };
+  };
+  const electricity = isObject(house.electricity) && isObject(house.electricity.solar)
+    ? { ...house.electricity, solar: { sellPrice: null, ...house.electricity.solar } }
+    : house.electricity;
+  return {
+    ...project,
+    schemaVersion: 5,
+    house: { ...mapRooms(house, (room) => ({ ...room, appliances: mapList(room.appliances, stove) })), electricity },
+  };
+}
+
+/** Version 6 added smart heating control and doors that lead to a certain room. Both are off in old houses. */
+const v5ToV6 = (project: Obj): Obj => ({
+  ...project,
+  schemaVersion: 6,
+  house: isObject(project.house) ? { smartHeating: null, ...project.house } : project.house,
+});
+
 /** One step per old version. A new version adds one line here. */
 const STEPS: Record<number, (project: Obj) => Obj> = {
   1: v1ToV2,
   2: v2ToV3,
   3: v3ToV4,
+  4: v4ToV5,
+  5: v5ToV6,
 };
 
 /**

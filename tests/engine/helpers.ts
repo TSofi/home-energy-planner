@@ -45,7 +45,7 @@ export const room = (appliances: Appliance[], name = "Room"): Room => squareRoom
 
 export function houseOf(...storeys: Room[][]): House {
   const floors = storeys.map((rooms, level) => ({ id: `f${level}`, name: `F${level}`, level, rooms }));
-  return { id: "h", name: "H", topFaces: "N", electricity: { grid: true, solar: null }, heatSources: [], floors, garden: [] };
+  return { id: "h", name: "H", topFaces: "N", electricity: { grid: true, solar: null }, heatSources: [], smartHeating: null, floors, garden: [] };
 }
 
 export const climate = (patch: Partial<Climate> = {}): Climate => ({
@@ -62,7 +62,7 @@ export const climate = (patch: Partial<Climate> = {}): Climate => ({
 /** A project with one floor holding the given rooms. */
 export function project(rooms: Room[], pricePerKWh = 0.3): Project {
   return {
-    schemaVersion: 4,
+    schemaVersion: 6,
     house: { ...houseOf(), floors: [{ id: "f", name: "Ground floor", level: 0, rooms }] },
     tariff: { pricePerKWh, currency: "EUR" },
     climate: climate(),

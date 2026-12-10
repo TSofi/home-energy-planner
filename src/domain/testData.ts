@@ -145,7 +145,7 @@ export function fillTestData(project: Project, scenario: Scenario, seed: number)
         }[kind],
         targetTempC: { garage: random.whole(5, 10), bathroom: random.whole(22, 24), bedroom: random.whole(17, 20), living: random.whole(20, 22) }[kind],
         appliances: room.appliances.map((a) =>
-          isClimateAppliance(a.type)
+          isClimateAppliance(a.type) && a.type !== "wood_stove"
             ? { ...a, thermostat: true, ...(a.type === "ac" && { acMode: isHot(scenario) ? ("cool" as const) : ("heat" as const) }) }
             : a,
         ),
@@ -226,12 +226,12 @@ export function glampingSite(): Project {
     return fitRoom(oval ? reshape(plain, { shape: { kind: "oval" } }) : plain);
   };
   const round = tent("Round tent", 2, 0, true);
-  round.appliances = [{ ...newAppliance("wood_stove"), powerW: 7000, schedule: evening, source: "wood" }, newAppliance("bed")];
+  round.appliances = [{ ...newAppliance("wood_stove"), source: "wood", fire: { start: "18:00", hours: 14, woodKg: 16, daysPerWeek: 7 } }, newAppliance("bed")];
   const family = tent("Family tent", 2, 2, false);
   family.appliances = [{ ...newAppliance("gas_heater"), powerW: 4200, schedule: evening, source: "bottled_gas" }, newAppliance("bed")];
   const hut = { ...tent("Wooden hut", 2, 0, false), insulation: "medium" as const, lengthM: 4, widthM: 4 };
   hut.walls = hut.walls.map((w, i) => (i === 0 ? { ...w, windows: [newWindow()] } : w));
-  hut.appliances = [{ ...newAppliance("wood_stove"), powerW: 4000, schedule: evening, source: "wood" }, newAppliance("table")];
+  hut.appliances = [{ ...newAppliance("wood_stove"), source: "wood", fire: { start: "18:00", hours: 5, woodKg: 2, daysPerWeek: 7 } }, newAppliance("table")];
   floor.rooms = [round, family, fitRoom(hut)];
   return {
     ...base,
@@ -240,7 +240,7 @@ export function glampingSite(): Project {
       ...base.house,
       name: "Glamping site",
       electricity: { grid: false, solar: null },
-      heatSources: [{ ...newHeatSource("wood"), unit: "kg", pricePerUnit: 0.25 }, newHeatSource("bottled_gas")],
+      heatSources: [newHeatSource("wood"), newHeatSource("bottled_gas")],
       floors: [floor],
     },
   };

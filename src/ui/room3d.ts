@@ -1,7 +1,5 @@
 import {
   footprint,
-  insidePolygon,
-  roomSurfaces,
   type Point2,
   type Point3,
   type Room,
@@ -16,7 +14,10 @@ import {
  * centimetres exactly. Room coordinates are those of engine/geometry.ts.
  */
 
-export const SCENE = { width: 900, height: 560 };
+export const SCENE = { width: 900, height: 620 };
+/** The sky: the sun and the moon stay in this band above the room. */
+export const SKY_HEIGHT = 150;
+const BOTTOM_MARGIN = 70;
 
 /** Size and centre of the picture; kept fixed while something is dragged. */
 export interface Frame {
@@ -41,7 +42,8 @@ export const UPRIGHT = COS;
 /** Fits the room into the picture, whatever way it is turned. */
 export function frameFor(room: Pick<Room, "lengthM" | "widthM" | "ceilingHeightM">): Frame {
   const diagonal = Math.hypot(room.lengthM, room.widthM);
-  const scale = Math.min((SCENE.width - 200) / diagonal, (SCENE.height - 130) / (diagonal * SIN + room.ceilingHeightM * COS));
+  const free = SCENE.height - SKY_HEIGHT - BOTTOM_MARGIN;
+  const scale = Math.min((SCENE.width - 200) / diagonal, free / (diagonal * SIN + room.ceilingHeightM * COS));
   return { lengthM: room.lengthM, widthM: room.widthM, heightM: room.ceilingHeightM, scale };
 }
 
@@ -62,7 +64,8 @@ export function projectVector(view: View, [x, y, z]: Point3): Point2 {
 /** Picture position of a point of `room`; the middle of the floor stays in place. */
 export function project(view: View, room: Pick<Room, "lengthM" | "widthM">, [x, y, z]: Point3): Point2 {
   const [px, py] = projectVector(view, [x - room.lengthM / 2, y - room.widthM / 2, z]);
-  return [SCENE.width / 2 + px, SCENE.height / 2 + 20 + (view.heightM * COS * view.scale) / 2 + py];
+  const middle = SKY_HEIGHT + (SCENE.height - SKY_HEIGHT - BOTTOM_MARGIN) / 2;
+  return [SCENE.width / 2 + px, middle + (view.heightM * COS * view.scale) / 2 + py];
 }
 
 /** True when we look at the inside of the surface at `u`; otherwise it is in front of the room and drawn see-through. */
@@ -111,6 +114,57 @@ export function sunDirection(sun: SunPosition, topAzimuth: number): Point3 {
   return [Math.sin(relative) * Math.cos(height), -Math.cos(relative) * Math.cos(height), Math.sin(height)];
 }
 
+/**
+ * Where the sun is drawn: always in the sky above the room, higher when it
+ * stands higher, and to the side it really shines from. Null at night.
+ */
+export function sunInSky(view: Pick<View, "yaw">, sun: SunPosition, topAzimuth: number): Point2 | null {
+  if (sun.elevation <= 0) return null;
+  const [x, y, z] = sunDirection(sun, topAzimuth);
+  const flat = Math.hypot(x, y);
+  const side = flat > 0 ? turn(view, x / flat, y / flat)[0] : 0;
+  return [SCENE.width / 2 + side * (SCENE.width / 2 - 60), SKY_HEIGHT - 38 - Math.min(1, z / 0.9) * (SKY_HEIGHT - 78)];
+}
+
+/** Smallest convex shape around some points of the picture. */
+export function hull(points: Point2[]): Point2[] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (list: Point2[]) => {
+    const chain: Point2[] = [];
+    for (const p of list) {
+      while (chain.length >= 2) {
+        const [a, b] = [chain[chain.length - 2], chain[chain.length - 1]];
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break;
+        chain.pop();
+      }
+      chain.push(p);
+    }
+    return chain.slice(0, -1);
+  };
+  return [...half(sorted), ...half(sorted.reverse())];
+}
+
+/** The two ends of a beam under the ceiling that runs through a point of the room. */
+export function beamThrough(room: Room, x: number, y: number): [Point2, Point2] {
+  const outline = footprint(room);
+  // Under a sloped roof the beam follows the ridge, otherwise it takes the shorter way.
+  const along = room.roof !== null || room.lengthM < room.widthM;
+  const [at, fixed] = along ? [0, 1] : [1, 0];
+  const line = along ? y : x;
+  const from = along ? x : y;
+  let low = -Infinity;
+  let high = Infinity;
+  outline.forEach((a, i) => {
+    const b = outline[(i + 1) % outline.length];
+    if (a[fixed] > line === b[fixed] > line) return;
+    const cross = a[at] + ((line - a[fixed]) / (b[fixed] - a[fixed])) * (b[at] - a[at]);
+    if (cross <= from) low = Math.max(low, cross);
+    else high = Math.min(high, cross);
+  });
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return [[x, y], [x, y]];
+  return along ? [[low, y], [high, y]] : [[x, low], [x, high]];
+}
+
 /** Outline of something on a surface; follows the curve of an oval room. */
 export function outlineOn(s: Surface, u: number, v: number, w: number, h: number): Point3[] {
   const steps = s.parts.length > 1 ? 6 : 1;
@@ -154,14 +208,6 @@ function clip(shape: Point2[], room: Room): Point2[] {
     points = next;
   });
   return points;
-}
-
-/** Height of the ceiling or the sloped roof above a point of the floor. */
-export function ceilingAt(room: Room, x: number, y: number): number {
-  const roof = roomSurfaces(room).filter((s) => s.kind === "roof");
-  if (roof.length === 0 || !insidePolygon([x, y], footprint(room))) return room.ceilingHeightM;
-  const low = roof[0].point(0, 0)[2];
-  return low + (room.ceilingHeightM - low) * (1 - Math.abs((2 * y) / room.widthM - 1));
 }
 
 const COLORS: [number, number[]][] = [
