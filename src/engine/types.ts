@@ -3,7 +3,7 @@
  * this is exactly what is stored and what an exported file contains.
  */
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 9;
 
 export interface Project {
   schemaVersion: typeof SCHEMA_VERSION;
@@ -80,6 +80,31 @@ export const SHADOWS = ["none", "morning", "afternoon", "most"] as const;
 /** When trees, hills or other houses keep the sun away. */
 export type Shadow = (typeof SHADOWS)[number];
 
+export const TREE_KINDS = ["leafy", "light", "evergreen"] as const;
+/** Loses its leaves (oak, maple, apple); loses them and lets more sun through (birch, willow); green all year (fir, pine). */
+export type TreeKind = (typeof TREE_KINDS)[number];
+export const SHADOW_MAKERS = [...TREE_KINDS, "building"] as const;
+export type ShadowMaker = (typeof SHADOW_MAKERS)[number];
+
+/** The shadow on a wall, from what stands in front of it and will stay. */
+export interface WallShadow {
+  when: Shadow;
+  by: ShadowMaker;
+}
+
+/** A tree outside a room, at its real place. */
+export interface Tree {
+  id: string;
+  kind: TreeKind;
+  /** Middle of the trunk on the plan of the room, in metres; outside its walls. */
+  x: number;
+  y: number;
+  /** From the ground outside. */
+  heightM: number;
+  /** Of the crown. */
+  widthM: number;
+}
+
 export const PANEL_PLACES = ["roof", "flat", "garage", "garden", "wall", "other"] as const;
 export type PanelPlace = (typeof PANEL_PLACES)[number];
 
@@ -122,6 +147,8 @@ export interface House {
   name: string;
   /** Where the top wall of every room plan faces; the other walls follow clockwise. */
   topFaces: Compass;
+  /** On the walls that look like the top, right, bottom and left wall of a room plan. */
+  shadow: [WallShadow, WallShadow, WallShadow, WallShadow];
   electricity: ElectricitySupply;
   heatSources: HeatSource[];
   /** Lowers rooms nobody uses by so many degrees, and stops every heater in time; null = no such control. */
@@ -157,6 +184,7 @@ export interface Room {
   /** The temperature the user wants in this room; thermostats aim for it. */
   targetTempC: number;
   appliances: Appliance[];
+  trees: Tree[];
 }
 
 export type RoomShape =
@@ -175,6 +203,8 @@ export interface Wall {
   outside: boolean;
   windows: RoomWindow[];
   doors: Door[];
+  /** Only when it differs from the rest of this side of the house. Roof sides have no other. */
+  shadow?: WallShadow;
 }
 
 /** "inside" leads to another room; the others are in outside walls. */
@@ -284,6 +314,8 @@ export interface Appliance {
   acMode?: AcMode;
   /** Only for appliances in SOURCE_TYPES: what it runs on. Absent means electricity. */
   source?: ApplianceSource;
+  /** Only for lamps: how many light bulbs share powerW. */
+  bulbs?: number;
   /** Only for type "other": share of its power that warms the room, 0-1. */
   heatShare?: number;
   /** Where it stands in the room view. Absent = the app finds a place. */

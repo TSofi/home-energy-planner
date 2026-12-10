@@ -1,6 +1,7 @@
 import {
   GLASS_TYPES,
   HEAT_SOURCE_KINDS,
+  TREE_KINDS,
   fitRoom,
   isClimateAppliance,
   reshape,
@@ -17,6 +18,7 @@ import { newDoor, newHeatSource, newWindow } from "./defaults";
 import { suggestedPlan } from "./seasons";
 import { addedFloor, newAppliance, newFloor, newProject, newRoom } from "./factories";
 import { allRooms, hasHeating, radiatorPowerW } from "./heating";
+import { newTree } from "./trees";
 
 /** Synthetic data for trying the app out quickly. Used by the admin panel only. */
 
@@ -204,6 +206,10 @@ export function randomHouse(scenario: Scenario, seed: number): Project {
       if (a.type === "ac") a.schedule = [{ start: "00:00", end: "24:00" }];
     }
   }
+  // Often a tree stands in front of the living room.
+  const shaded = allRooms(project).find((r) => r.name === "Living room");
+  const tree = shaded && random.chance(0.5) ? newTree(shaded, house.topFaces, null) : null;
+  if (shaded && tree) shaded.trees = [{ ...tree, kind: random.pick(TREE_KINDS), heightM: random.pick([5, 8, 11]) }];
   return project;
 }
 

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { boxesOverlap, doorBox, footprint, polygonArea, reshape, roomSurfaces, sunPosition, type Point2, type Room } from "../../src/engine";
+import { boxesOverlap, doorBox, footprint, polygonArea, reshape, roomSurfaces, sunDirection, sunPosition, type Point2, type Room } from "../../src/engine";
 import { exampleProject } from "../../src/domain/exampleHouse";
 import { CATALOG } from "../../src/domain/catalog";
 import { newAppliance, newRoom } from "../../src/domain/factories";
-import { corners, insideRoom, movedTo, placeObjects, shapesOverlap } from "../../src/domain/placement";
+import { corners, insideRoom, movedTo, onSameBeam, placeObjects, shapesOverlap } from "../../src/domain/placement";
 import {
   SCENE,
   SKY_HEIGHT,
@@ -15,7 +15,6 @@ import {
   isBack,
   project,
   hull,
-  sunDirection,
   sunInSky,
   sunPatch,
   temperatureColor,
@@ -216,6 +215,28 @@ describe("sky and lamps", () => {
     expect(at(8 * 60)[0]).toBeGreaterThan(SCENE.width / 2); // east is on the right
     expect(at(18 * 60)[0]).toBeLessThan(SCENE.width / 2);
     expect(at(13 * 60)[1]).toBeLessThan(at(8 * 60)[1]);
+  });
+
+  it("the next lamp hangs on the same beam, and a dragged one joins it when it comes near", () => {
+    for (const room of Object.values(SHAPES)) {
+      const lamps = placeObjects({ ...room, appliances: [newAppliance("lighting"), newAppliance("lighting")] });
+      expect(beamThrough(room, lamps[0].x, lamps[0].y)).toEqual(beamThrough(room, lamps[1].x, lamps[1].y));
+      expect(Math.hypot(lamps[0].x - lamps[1].x, lamps[0].y - lamps[1].y)).toBeGreaterThan(0.4);
+    }
+    // In this room the beams run along y, so lamps with the same x share one.
+    const first = { x: 2, y: 1 };
+    expect(onSameBeam(base, { x: 2.3, y: 2, turnDeg: 0 }, [first])).toEqual({ x: 2, y: 2, turnDeg: 0 });
+    expect(onSameBeam(base, { x: 3.5, y: 2, turnDeg: 0 }, [first])).toEqual({ x: 3.5, y: 2, turnDeg: 0 });
+    expect(onSameBeam(base, { x: 2.3, y: 2, turnDeg: 0 }, [])).toEqual({ x: 2.3, y: 2, turnDeg: 0 });
+  });
+
+  it("the room is drawn smaller with a tree, but never tiny", () => {
+    const tree = { id: "t", kind: "leafy" as const, x: 2, y: 6, heightM: 7, widthM: 4 };
+    const alone = frameFor(base).scale;
+    const small = frameFor({ ...base, trees: [tree] }).scale;
+    expect(small).toBeLessThan(alone);
+    expect(frameFor({ ...base, trees: [{ ...tree, heightM: 40, y: 25 }] }).scale).toBeCloseTo(alone * 0.6, 9);
+    expect(frameFor({ ...base, trees: [{ ...tree, heightM: 1, y: 4, widthM: 1 }] }).scale).toBeCloseTo(alone, 9);
   });
 
   it("the beam a lamp hangs from ends at two walls", () => {

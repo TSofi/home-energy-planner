@@ -10,13 +10,20 @@ import {
   fitWindow,
   outdoorCurve,
   formatTime,
+  hasElectricity,
   heatBalance,
   isFurniture,
   reshape,
   roomArea,
   roomSurfaces,
   scheduleMask,
+  shadowOf,
   sunDay,
+  sunShareOn,
+  surroundingsOf,
+  windowPoints,
+  compassDegrees,
+  onSurface,
   wallCompass,
   daylightHours,
   sunPosition,
@@ -31,6 +38,7 @@ import {
   type Project,
   type Room,
   type RoomWindow,
+  type WallShadow,
   type Surface,
 } from "../../engine";
 import { TYPE_LABELS } from "../../domain/catalog";
@@ -42,18 +50,21 @@ import { NumberField, TextField } from "../components/fields";
 import { comfortText } from "../components/HeatResults";
 import { InfoTip } from "../components/InfoTip";
 import { ModelOptionsBar } from "../components/ModelOptionsBar";
-import { HeatShareField, PoolFields, SourceField, WhenField } from "../components/ObjectFields";
+import { BulbFields, HeatShareField, PoolFields, SourceField, WhenField } from "../components/ObjectFields";
 import { RoomScene, type Selection } from "../components/RoomScene";
 import { Select } from "../components/Select";
 import { TemperatureChart, wantedSeries } from "../components/TemperatureChart";
+import { ShadowFields } from "../components/ShadowQuestions";
+import { TreeEditor } from "../components/TreeEditor";
 import { TimesField } from "../components/TimesField";
 import { formatKWh, formatTemp, formatWatts } from "../format";
 import { COMPASS_LABELS, DOOR_LABELS, GLASS_LABELS, INSULATION_LABELS, INSULATION_NOTES, SHADE_LABELS } from "../glossary";
 import { otherBoxes, placeForDoor, placeForWindow, wallFor } from "../openings";
 import { movedTo, placeObjects } from "../../domain/placement";
+import { newTree, treeSide } from "../../domain/trees";
 import { yawFacing } from "../room3d";
 import type { Simulation } from "../simulation/useSimulation";
-import type { ProjectAction } from "../state/projectReducer";
+import { extraRadiator, floorHeatingFor, newApplianceFor, type ProjectAction } from "../state/projectReducer";
 import { surfaceTitle } from "../surfaceNames";
 
 interface Props {
@@ -120,6 +131,24 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
     () => Array.from({ length: 96 }, (_, i) => sunPosition(project.climate.season, i * 15)),
     [project.climate.season],
   );
+  const around = surroundingsOf(project.house, room.id, project.climate.season);
+  const sideShadow = surfaces.map((s) => {
+    const shadow = shadowOf(room.walls[s.index], s, project.house);
+    return room.walls[s.index].outside && shadow.when !== "none" ? shadow.by : null;
+  });
+  /** Share of the direct sun that reaches each window now. */
+  const sunNow = sunMinutes[minute];
+  const sunShare = new Map(
+    surfaces.flatMap((s) => (room.walls[s.index].outside ? room.walls[s.index].windows.map((win) => [win.id, sunShareOn(room, s, windowPoints(s, win), sunNow, around)] as const) : [])),
+  );
+  /** Windows the sun would shine on now, if nothing stood there. */
+  const sunny = surfaces.flatMap((s) => {
+    const azimuth = (win: RoomWindow) => compassDegrees(topFaces) + s.facing((win.fromLeftCm + win.widthCm / 2) / 100);
+    const isLit = (win: RoomWindow) => sunNow.beam > 0 && onSurface({ ...sunNow, diffuse: 0, horizontal: 1e-9 }, azimuth(win), s.tiltDeg) > 5;
+    return room.walls[s.index].outside ? room.walls[s.index].windows.filter(isLit) : [];
+  });
+  const hasShadow = room.trees.length > 0 || sideShadow.some((x) => x !== null);
+  const keptNow = sunny.length > 0 ? 1 - sunny.reduce((sum, win) => sum + sunShare.get(win.id)!, 0) / sunny.length : null;
   const heat = simulation?.result.rooms.find((r) => r.id === room.id)?.heat;
   const balance = useMemo(
     () => (simulation ? heatBalance(simulation.project.house, simulation.result, simulation.project.climate.groundC, room.id, minute) : []),
@@ -169,12 +198,21 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
     setWall(surface.index, { ...wall, doors: [...wall.doors, door] });
     show({ kind: "door", wall: surface.index, id: door.id });
   };
+  const nextTree = newTree(room, topFaces, chosenWall);
+  const addTree = () => {
+    edit({ trees: [...room.trees, nextTree!] });
+    setSelection({ kind: "tree", id: nextTree!.id });
+    // Turn the room so that the tree stands behind it, where it can be seen well.
+    const wall = surfaces.find((s) => s.kind === "wall" && !s.inner && s.side === treeSide(room, nextTree!).side);
+    if (wall) setYaw(yawFacing(wall) + 15);
+  };
   const addObject = (appliance: Appliance) => {
     remember();
     dispatch({ type: "addAppliance", roomId: room.id, appliance });
     setSelection({ kind: "object", id: appliance.id });
   };
 
+  const canHaveRadiator = hasElectricity(project.house) || newApplianceFor(project.house, "heater").source !== undefined;
   const comfort = heat && comfortText({ heat });
   const isSelected = (next: Selection) => JSON.stringify(next) === JSON.stringify(selection);
 
@@ -190,7 +228,26 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
             <button type="button" className="button secondary" disabled={!forDoor} onClick={addDoor}>
               + Door
             </button>
-            <AddObjectButton house={project.house} roomName={room.name || "the room"} onAdd={addObject} label="+ Object" />
+            {canHaveRadiator && (
+              <button type="button" className="button secondary" onClick={() => addObject(extraRadiator(project, room))}>
+                + Radiator
+              </button>
+            )}
+            {canHaveRadiator && (
+              <button
+                type="button"
+                className="button secondary"
+                disabled={room.appliances.some((a) => a.type === "floor_heating")}
+                title={room.appliances.some((a) => a.type === "floor_heating") ? "This room has floor heating already" : undefined}
+                onClick={() => addObject(floorHeatingFor(project, room))}
+              >
+                + Floor heating
+              </button>
+            )}
+            <button type="button" className="button secondary" disabled={!nextTree} title={nextTree ? undefined : "This room has no outside wall"} onClick={addTree}>
+              + Tree outside
+            </button>
+            <AddObjectButton house={project.house} roomName={room.name || "the room"} onAdd={addObject} label="+ Other object" />
           </div>
           <div className="scene-status" aria-live="off">
             <strong>{formatTime(minute)}</strong>
@@ -215,6 +272,10 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
           <RoomScene
             room={room}
             topFaces={topFaces}
+            groundM={around.groundM}
+            bareSeason={project.climate.season === "winter"}
+            sideShadow={sideShadow}
+            sunShare={sunShare}
             yaw={yaw}
             onYaw={setYaw}
             selection={selection}
@@ -232,6 +293,15 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
             adults={present ? room.people.adults : 0}
             children={present ? room.people.children : 0}
           />
+          {hasShadow && (
+            <p className="tree-status">
+              {sunNow.beam <= 0
+                ? "Trees and houses outside: there is no sun now."
+                : keptNow === null
+                  ? "Trees and houses outside: the sun does not shine on a window of this room now."
+                  : `Trees and houses outside keep ${Math.round(keptNow * 100)}% of the sun away from the windows now.`}
+            </p>
+          )}
           <div className="scene-legend small">
             <span className="heats">Heater, giving heat now</span>
             <span className="cools">Cooling now</span>
@@ -255,7 +325,7 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
             />
           </div>
           <p className="muted small">
-            Drag the picture to turn the room. Drag objects, windows and doors to move them, the corners of a window to resize it, and the arrows to
+            Drag the picture to turn the room. Drag objects, trees, windows and doors to move them, the corners of a window to resize it, and the arrows to
             pull a wall or the ceiling. Click anything to change it on the right.
           </p>
         </section>
@@ -313,6 +383,18 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
                 </PartButton>
               ))}
             </span>
+            {room.trees.length > 0 && (
+              <>
+                <span className="part-title">Outside</span>
+                <span className="part-group">
+                  {room.trees.map((t, n) => (
+                    <PartButton key={t.id} active={isSelected({ kind: "tree", id: t.id })} onClick={() => show({ kind: "tree", id: t.id })}>
+                      Tree {room.trees.length > 1 ? n + 1 : ""}
+                    </PartButton>
+                  ))}
+                </span>
+              </>
+            )}
           </nav>
           <PartEditor room={room} project={project} house={project.house} selection={selection} onSelect={show} edit={edit} dispatch={dispatch} />
         </section>
@@ -345,6 +427,16 @@ function PartEditor(props: EditorProps) {
   if (selection.kind === "object") {
     const appliance = room.appliances.find((a) => a.id === selection.id);
     if (appliance) return <ObjectEditor {...props} appliance={appliance} />;
+  }
+  if (selection.kind === "tree") {
+    const tree = room.trees.find((t) => t.id === selection.id);
+    if (tree) {
+      const remove = () => {
+        props.edit({ trees: room.trees.filter((t) => t.id !== tree.id) });
+        props.onSelect({ kind: "room" });
+      };
+      return <TreeEditor project={props.project} room={room} tree={tree} onChange={(trees) => props.edit({ trees })} onDelete={remove} dispatch={props.dispatch} />;
+    }
   }
   const surface = "wall" in selection ? roomSurfaces(room)[selection.wall] : undefined;
   if (surface) {
@@ -497,7 +589,8 @@ function ObjectEditor({ project, room, house, appliance, onSelect, edit }: Edito
       {!isFurniture(appliance.type) && (
         <>
           <SourceField {...props} />
-          {appliance.type !== "wood_stove" && (
+          {appliance.type === "lighting" && <BulbFields {...props} />}
+          {appliance.type !== "wood_stove" && appliance.type !== "lighting" && (
             <NumberField
               label={appliance.type === "pool" ? "Power of the heater" : "Power"}
               info="power"
@@ -549,6 +642,13 @@ function WallEditor({ room, house, surface, edit, dispatch }: EditorProps & { su
   const key = surface.side % 2 === 0 ? "lengthM" : "widthM";
   const whole = room.shape.kind !== "oval" && Math.abs(surface.lengthM - room[key]) < 0.001;
 
+  /** A wall keeps its own shadow only while it differs from the rest of this side of the house. */
+  const setShadow = (shadow: WallShadow) => {
+    const { shadow: _, ...rest } = wall;
+    const usual = shadowOf(rest, surface, house);
+    setWall(shadow.when === usual.when && (shadow.when === "none" || shadow.by === usual.by) ? rest : { ...rest, shadow });
+  };
+
   const setOutside = (outside: boolean) =>
     setWall({
       outside,
@@ -597,6 +697,12 @@ function WallEditor({ room, house, surface, edit, dispatch }: EditorProps & { su
           </label>
           <InfoTip term="outsideWalls" />
         </span>
+      )}
+      {wall.outside && (
+        <>
+          <ShadowFields label={`This whole ${roof ? "roof side" : "wall"} is in shadow`} value={shadowOf(wall, surface, house)} onChange={setShadow} />
+          <p className="muted small">For a single tree press “+ Tree outside” above the picture.</p>
+        </>
       )}
       <p className="muted small">Use “+ Window” and “+ Door” above the picture to add one to this wall.</p>
       {!wall.outside && <p className="muted small">There is another room behind it, so it has no windows.</p>}

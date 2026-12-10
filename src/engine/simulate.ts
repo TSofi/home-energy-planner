@@ -82,7 +82,14 @@ function simulateOneDay(project: Project, house: House, places?: PlaceEffects): 
   const plan = currentPlan(project);
 
   const outsideC = outdoorCurve(climate);
-  const day = simulateHouseDay(house, outsideC, climate.groundC, { light: sunDay(climate), sunInRooms: include.sun, people: include.people, places, season: plan });
+  const day = simulateHouseDay(house, outsideC, climate.groundC, {
+    light: sunDay(climate),
+    sunSeason: climate.season,
+    sunInRooms: include.sun,
+    people: include.people,
+    places,
+    season: plan,
+  });
   const meanOutsideC = outsideC.reduce((a, b) => a + b, 0) / outsideC.length;
   const demand = heatDemandW(house, Math.min(...outsideC), climate.groundC);
 

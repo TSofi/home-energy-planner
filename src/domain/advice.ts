@@ -584,8 +584,8 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
     const peakKW = Math.min(5, Math.max(0.5, spaceKW(place) ?? 5));
     ideas.push({
       id: "solar",
-      title: `Put ${peakKW} kW of solar panels on the roof side facing ${lowerCompass(place.faces)}`,
-      why: "The house uses their power first and buys less. In summer they give much more than in winter.",
+      title: `Put ${peakKW} kW of solar panels on the sunniest side of your roof`,
+      why: `The house uses their power first and buys less. The app counts with a roof side that looks ${lowerCompass(place.faces)}; tell it more about your roof in the House tab under “Solar panels”.`,
       now: "No solar panels",
       change: (p) => ({ ...p, house: { ...p.house, electricity: { ...p.house.electricity, solar: newSolarPanels({ ...place, peakKW }) } } }),
     });

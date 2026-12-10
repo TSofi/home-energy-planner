@@ -343,12 +343,14 @@ export function reshape(room: Room, patch: Partial<Pick<Room, "shape" | "roof">>
     const outside = same.some((w) => w.outside);
     if (used.has(key)) return emptyWall(outside);
     used.add(key);
+    const shadow = same.find((w) => w.shadow)?.shadow;
     const taken: Box[] = [];
     const free = (box: Box) => !taken.some((t) => boxesOverlap(t, box)) && taken.push(box) > 0;
     return {
       outside,
       doors: same.flatMap((w) => w.doors).map((d) => fitDoor(d, s)).filter((d) => free(doorBox(d))),
       windows: same.flatMap((w) => w.windows).map((w) => fitWindow(w, s)).filter(free),
+      ...(shadow && { shadow }),
     };
   });
   return { ...next, walls };

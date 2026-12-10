@@ -6,7 +6,7 @@ import { exampleProject } from "../../src/domain/exampleHouse";
 import { addedFloor, newAppliance, newRoom } from "../../src/domain/factories";
 import { placeEffects, placeNote } from "../../src/domain/placeEffects";
 import { simulateHouse } from "../../src/domain/simulateHouse";
-import { BEST, bestRoofPlace, distribute, placeShare, ratingOf, roofKindLabels, roofPlaces, spaceKW } from "../../src/domain/solarPlaces";
+import { BEST, bestRoofPlace, directionOf, directionText, distribute, houseTurnedFor, placeShare, ratingOf, roofPlaces, spaceKW } from "../../src/domain/solarPlaces";
 import { climate, project } from "../engine/helpers";
 
 const OUTSIDE_Y = 0.09;
@@ -118,19 +118,31 @@ describe("the best places for solar panels", () => {
     expect(run([groups[2]])).toBe(0);
   });
 
-  it("knows the roof sides of a house, also of an attic and of a turned house", () => {
-    expect(roofPlaces(house, "sidesA").map((g) => g.faces)).toEqual(["N", "S"]);
-    expect(roofPlaces(house, "sidesB").map((g) => g.faces)).toEqual(["E", "W"]);
-    expect(roofPlaces(house, "four")).toHaveLength(4);
-    expect(roofPlaces(house, "none")).toEqual([]);
+  it("makes the places from what the user says about the roof", () => {
+    expect(roofPlaces(house, "two", "N").map((g) => g.faces)).toEqual(["N", "S"]);
+    expect(roofPlaces(house, "two", "SE").map((g) => g.faces)).toEqual(["SE", "NW"]);
+    expect(roofPlaces(house, "four", "NE").map((g) => g.faces)).toEqual(["NE", "SE", "SW", "NW"]);
+    expect(roofPlaces(house, "none", "N")).toEqual([]);
     // 28 m² of top floor, half of it as a 35° slope, three quarters usable, 5 m² per kW.
-    expect(spaceKW(roofPlaces(house, "sidesA")[1])!).toBeCloseTo(((14 / Math.cos((35 * Math.PI) / 180)) * 0.75) / 5, 0);
-    const turned = { ...house, topFaces: "E" as const, floors: [...house.floors, addedFloor(house, "attic")] };
-    const known = roofPlaces(turned, "known");
-    expect(known.map((g) => g.faces)).toEqual(["E", "W"]);
-    expect(known.every((g) => g.tiltDeg > 35 && g.tiltDeg < 50)).toBe(true);
-    expect(Object.keys(roofKindLabels(turned))).toEqual(["known", "flat", "none"]);
+    expect(spaceKW(roofPlaces(house, "two", "N")[1])!).toBeCloseTo(((14 / Math.cos((35 * Math.PI) / 180)) * 0.75) / 5, 0);
     expect(bestRoofPlace(house).faces).toBe("S");
+    expect(directionText("two", "NE")).toBe("North-east and south-west");
+    expect(directionText("four", "N")).toBe("North, east, south and west");
+    expect(directionOf("two", ["S", "N"])).toBe("N");
+    expect(directionOf("four", ["W", "S", "E", "N"])).toBe("N");
+    expect(directionOf("two", ["S", "E"])).toBeNull();
+  });
+
+  it("takes size and slope from rooms under the roof, and turns the house the shorter way", () => {
+    const attic = { ...house, topFaces: "E" as const, floors: [...house.floors, addedFloor(house, "attic")] };
+    for (const first of ["N", "NE", "E", "SE"] as const) {
+      const places = roofPlaces(attic, "two", first);
+      expect(places).toHaveLength(2);
+      expect(places.every((g) => g.tiltDeg > 35 && g.tiltDeg < 50 && g.areaM2! > 5)).toBe(true);
+    }
+    expect(["N", "NE", "E", "SE"].map((c) => houseTurnedFor(attic, c as "N"))).toEqual(["S", "NE", "E", "SE"]);
+    expect(houseTurnedFor({ ...house, topFaces: "S" }, "N")).toBe("S");
+    expect(bestRoofPlace(attic).faces).toBe("E");
   });
 
   it("fills the best places first and leaves out what is not worth it", () => {

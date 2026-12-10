@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { exampleProject } from "../../src/domain/exampleHouse";
 import { addedFloor, newAppliance, newProject } from "../../src/domain/factories";
 import { validateProject } from "../../src/domain/validate";
-import { simulateDay, type Project } from "../../src/engine";
-import { newApplianceFor, projectReducer } from "../../src/ui/state/projectReducer";
+import { roomArea, simulateDay, type Project } from "../../src/engine";
+import { extraRadiator, floorHeatingFor, newApplianceFor, projectReducer } from "../../src/ui/state/projectReducer";
 
 describe("projectReducer", () => {
   it("adds and deletes floors, rooms and appliances", () => {
@@ -152,6 +152,30 @@ describe("projectReducer", () => {
       const heat = simulateDay(once).rooms[0].heat;
       expect(heat.availableHeatW).toBeGreaterThan(heat.neededHeatW);
       expect(projectReducer(once, { type: "addMissingRadiators", source: "district" })).toEqual(once);
+    });
+
+    it("adds floor heating of fitting size to any room", () => {
+      const p = exampleProject();
+      for (const room of p.house.floors.flatMap((f) => f.rooms)) {
+        const floor = floorHeatingFor(p, room);
+        expect(floor).toMatchObject({ type: "floor_heating", source: "gas", thermostat: true });
+        expect(floor.powerW).toBeLessThanOrEqual(roomArea(room) * 100);
+        const next = projectReducer(p, { type: "addAppliance", roomId: room.id, appliance: floor });
+        expect(validateProject(next).ok).toBe(true);
+      }
+    });
+
+    it("adds one more radiator to a room that has one already", () => {
+      const p = exampleProject();
+      const kitchen = p.house.floors[0].rooms[0];
+      const radiator = extraRadiator(p, kitchen);
+      expect(radiator).toMatchObject({ name: "Radiator 2", type: "heater", source: "gas", thermostat: true });
+      const next = projectReducer(p, { type: "addAppliance", roomId: kitchen.id, appliance: radiator });
+      expect(validateProject(next).ok).toBe(true);
+      const [before, after] = [simulateDay(p), simulateDay(next)].map((d) => d.rooms[0].heat);
+      expect(after.availableHeatW).toBeCloseTo(before.availableHeatW + radiator.powerW, 6);
+      // Two radiators share the work; the room still needs the same heat.
+      expect(after.heatingFuelKWh / before.heatingFuelKWh).toBeCloseTo(1, 1);
     });
   });
 });

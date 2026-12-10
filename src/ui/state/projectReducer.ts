@@ -1,6 +1,7 @@
 import {
   fitRoom,
   reshape,
+  roomArea,
   sourcesFor,
   type Appliance,
   type ApplianceSource,
@@ -19,9 +20,10 @@ import {
 } from "../../engine";
 import { newHeatSource, usualWarmTimes } from "../../domain/defaults";
 import { newAppliance, newRoom } from "../../domain/factories";
-import { addMissingRadiators } from "../../domain/heating";
+import { addMissingRadiators, radiatorPowerW } from "../../domain/heating";
 import { addPool, fittedFor, type PoolPlace } from "../../domain/pools";
 import { inSeason } from "../../domain/seasons";
+import { treesAfterResize } from "../../domain/trees";
 import { newId } from "../../domain/ids";
 
 /** The fields that describe how a room keeps its heat; they can be copied between rooms. */
@@ -34,6 +36,7 @@ export type ProjectAction =
   | { type: "setTopFaces"; topFaces: Compass }
   /** Without solar panels, appliances that used only them run on the electricity of the house. */
   | { type: "setElectricity"; patch: Partial<ElectricitySupply> }
+  | { type: "setShadow"; shadow: House["shadow"] }
   | { type: "setSmartHeating"; smartHeating: House["smartHeating"] }
   | { type: "addHeatSource"; kind: HeatSourceKind }
   | { type: "updateHeatSource"; kind: HeatSourceKind; patch: Partial<Omit<HeatSource, "kind">> }
@@ -126,6 +129,24 @@ export function newApplianceFor(house: House, type: ApplianceType): Appliance {
   return source ? { ...appliance, source } : appliance;
 }
 
+/** One more radiator for a room, strong enough to heat it alone. */
+export function extraRadiator(project: Project, room: Room): Appliance {
+  const radiator = newApplianceFor(project.house, "heater");
+  const names = new Set(room.appliances.map((a) => a.name));
+  let name = radiator.name;
+  for (let n = 2; names.has(name); n++) name = `${radiator.name} ${n}`;
+  return { ...radiator, name, powerW: radiatorPowerW(project, room.id) };
+}
+
+/** Floor heating cannot give more than this per m², or the floor gets too warm to walk on. */
+const FLOOR_HEATING_W_PER_M2 = 100;
+
+/** Floor heating for a room, as strong as it needs. */
+export function floorHeatingFor(project: Project, room: Room): Appliance {
+  const most = Math.max(100, Math.floor((roomArea(room) * FLOOR_HEATING_W_PER_M2) / 50) * 50);
+  return { ...newApplianceFor(project.house, "floor_heating"), powerW: Math.min(most, radiatorPowerW(project, room.id)) };
+}
+
 function updateHouse(house: House, action: ProjectAction): House {
   switch (action.type) {
     case "renameHouse":
@@ -137,6 +158,8 @@ function updateHouse(house: House, action: ProjectAction): House {
       const next = { ...house, electricity: { ...house.electricity, ...action.patch } };
       return next.electricity.solar ? next : mapAppliances(next, (a) => (a.source === "solar" ? withoutSource(a) : a));
     }
+    case "setShadow":
+      return { ...house, shadow: action.shadow };
     case "setSmartHeating":
       return { ...house, smartHeating: action.smartHeating };
     case "addHeatSource":
@@ -172,7 +195,9 @@ function updateHouse(house: House, action: ProjectAction): House {
           next.ceilingHeightM !== r.ceilingHeightM ||
           next.roof !== r.roof ||
           next.shape !== r.shape;
-        return resized ? fitRoom(next) : next;
+        if (!resized) return next;
+        if (!action.patch.trees) next.trees = treesAfterResize(r, next);
+        return fitRoom(next);
       });
     case "copyRoomHeat": {
       const from = house.floors.flatMap((f) => f.rooms).find((r) => r.id === action.fromRoomId);

@@ -12,7 +12,7 @@ import {
   type Room,
 } from "../engine";
 import { CUSTOM_ITEM, catalogItem } from "./catalog";
-import { DEFAULT_CLIMATE, DEFAULT_OPTIONS, newDoor, newFire, newPool, newWindow, nobody } from "./defaults";
+import { DEFAULT_CLIMATE, DEFAULT_OPTIONS, newDoor, newFire, newPool, newWindow, noShadow, nobody } from "./defaults";
 import { newId } from "./ids";
 
 export const DEFAULT_PRICE_PER_KWH = 0.3;
@@ -43,6 +43,7 @@ export function newRoom(name = "New room"): Room {
     people: nobody(),
     targetTempC: 21,
     appliances: [],
+    trees: [],
   };
 }
 
@@ -103,6 +104,7 @@ export function newProject(): Project {
       id: newId(),
       name: "My house",
       topFaces: "N",
+      shadow: noShadow(),
       electricity: { grid: true, solar: null },
       heatSources: [],
       smartHeating: null,

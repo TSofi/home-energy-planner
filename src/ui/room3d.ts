@@ -1,12 +1,16 @@
 import {
   footprint,
+  sunDirection,
   type Point2,
   type Point3,
   type Room,
   type RoomWindow,
   type SunPosition,
   type Surface,
+  type Tree,
 } from "../engine";
+
+import { beamAlongX } from "../domain/placement";
 
 /**
  * Geometry of the 3D room view. The picture is a parallel projection: no
@@ -39,11 +43,20 @@ const COS = Math.cos(PITCH);
 /** Picture height of something one metre tall, in units of view.scale. */
 export const UPRIGHT = COS;
 
-/** Fits the room into the picture, whatever way it is turned. */
-export function frameFor(room: Pick<Room, "lengthM" | "widthM" | "ceilingHeightM">): Frame {
+/** With trees around it the room is drawn smaller, but never smaller than this share. */
+const SMALLEST = 0.6;
+
+/** Fits the room into the picture, whatever way it is turned, with the trees around it. */
+export function frameFor(room: Pick<Room, "lengthM" | "widthM" | "ceilingHeightM"> & { trees?: Tree[] }, groundM = 0): Frame {
   const diagonal = Math.hypot(room.lengthM, room.widthM);
   const free = SCENE.height - SKY_HEIGHT - BOTTOM_MARGIN;
-  const scale = Math.min((SCENE.width - 200) / diagonal, free / (diagonal * SIN + room.ceilingHeightM * COS));
+  const alone = Math.min((SCENE.width - 200) / diagonal, free / (diagonal * SIN + room.ceilingHeightM * COS));
+  const above = SKY_HEIGHT + free / 2 - 12;
+  const scale = (room.trees ?? []).reduce((size, t) => {
+    const away = Math.hypot(t.x - room.lengthM / 2, t.y - room.widthM / 2);
+    const top = Math.max(0, t.heightM + groundM - room.ceilingHeightM / 2);
+    return Math.min(size, Math.max(SMALLEST * alone, Math.min(above / (away * SIN + top * COS), (SCENE.width / 2 - 10) / (away + t.widthM / 2))));
+  }, alone);
   return { lengthM: room.lengthM, widthM: room.widthM, heightM: room.ceilingHeightM, scale };
 }
 
@@ -107,13 +120,6 @@ export function dragAlong(view: View, axis: Point3, dx: number, dy: number): num
   return (dx * ax + dy * ay) / (ax * ax + ay * ay);
 }
 
-/** Direction towards the sun in room coordinates. `topAzimuth` is where the top wall faces. */
-export function sunDirection(sun: SunPosition, topAzimuth: number): Point3 {
-  const relative = ((sun.azimuth - topAzimuth) * Math.PI) / 180;
-  const height = (sun.elevation * Math.PI) / 180;
-  return [Math.sin(relative) * Math.cos(height), -Math.cos(relative) * Math.cos(height), Math.sin(height)];
-}
-
 /**
  * Where the sun is drawn: always in the sky above the room, higher when it
  * stands higher, and to the side it really shines from. Null at night.
@@ -147,8 +153,7 @@ export function hull(points: Point2[]): Point2[] {
 /** The two ends of a beam under the ceiling that runs through a point of the room. */
 export function beamThrough(room: Room, x: number, y: number): [Point2, Point2] {
   const outline = footprint(room);
-  // Under a sloped roof the beam follows the ridge, otherwise it takes the shorter way.
-  const along = room.roof !== null || room.lengthM < room.widthM;
+  const along = beamAlongX(room);
   const [at, fixed] = along ? [0, 1] : [1, 0];
   const line = along ? y : x;
   const from = along ? x : y;

@@ -1,4 +1,5 @@
 import type { Appliance, Climate, GlassType, House, Project, Room, TimeRange } from "../../src/engine";
+import { noShadow } from "../../src/domain/defaults";
 
 let counter = 0;
 const nextId = (prefix: string) => `${prefix}-${++counter}`;
@@ -37,6 +38,7 @@ export function squareRoom({ areaM2 = 10, outsideWalls = 2, glass = "double", ..
     people: { adults: 0, children: 0, schedule: [] },
     targetTempC: 21,
     appliances: [],
+    trees: [],
     ...rest,
   };
 }
@@ -45,7 +47,7 @@ export const room = (appliances: Appliance[], name = "Room"): Room => squareRoom
 
 export function houseOf(...storeys: Room[][]): House {
   const floors = storeys.map((rooms, level) => ({ id: `f${level}`, name: `F${level}`, level, rooms }));
-  return { id: "h", name: "H", topFaces: "N", electricity: { grid: true, solar: null }, heatSources: [], smartHeating: null, floors, garden: [] };
+  return { id: "h", name: "H", topFaces: "N", shadow: noShadow(), electricity: { grid: true, solar: null }, heatSources: [], smartHeating: null, floors, garden: [] };
 }
 
 export const climate = (patch: Partial<Climate> = {}): Climate => ({
@@ -62,7 +64,7 @@ export const climate = (patch: Partial<Climate> = {}): Climate => ({
 /** A project with one floor holding the given rooms. */
 export function project(rooms: Room[], pricePerKWh = 0.3): Project {
   return {
-    schemaVersion: 7,
+    schemaVersion: 9,
     seasons: {},
     house: { ...houseOf(), floors: [{ id: "f", name: "Ground floor", level: 0, rooms }] },
     tariff: { pricePerKWh, currency: "EUR" },

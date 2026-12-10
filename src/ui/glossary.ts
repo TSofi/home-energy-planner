@@ -105,6 +105,40 @@ export const GLOSSARY = {
       "Space: 1 kW of panels needs about 5 m² on a sloped roof, and 10 m² on a flat roof or in the garden, because the rows must not shade each other.",
     ],
   },
+  houseShadow: {
+    title: "Trees and houses around",
+    text: [
+      "Shadow on the windows keeps a room cooler in summer, but it also takes free heat from the sun in winter.",
+      "A whole side: use this when many trees or a big house stand there. It counts for all rooms on this side.",
+      "A single tree: open a room in the Room view, press “+ Tree outside” and drag it to its place. The app calculates at what time its shadow falls on the windows.",
+      "The shadow on solar panels is asked when you choose their places.",
+    ],
+  },
+  treeKind: {
+    title: "Kind of tree",
+    text: [
+      "Trees that lose their leaves are the best kind near a house: shadow in summer, sun in winter. With leaves they let about 20% of the sun through, without leaves 60%.",
+      "Birch and willow have a light crown: 35% in summer, 70% in winter. Fir, pine and high hedges stay dark all year: 20%. A building lets no sun through.",
+    ],
+  },
+  roofDirection: {
+    title: "How to find the direction",
+    text: [
+      "The app cannot know this, so please look it up. Open your house on an internet map: the top of the map is north, right is east.",
+      "Or stand outside with the compass of your phone, with your back to the wall or roof side. You look the same way as it does.",
+    ],
+  },
+  bulbs: {
+    title: "Light bulbs",
+    text: ["Count all bulbs that this switch turns on. The watts are printed on each bulb: LED 5 to 10 W, old bulbs 40 to 60 W. The heat of the bulbs warms the room and is counted too."],
+  },
+  heatPrice: {
+    title: "Compare the prices",
+    text: [
+      "Gas is sold in m³, wood in kg, electricity in kWh, so the prices cannot be compared directly. This column shows what 1 kWh of heat in your room costs with each of them.",
+      "It includes what is lost in the boiler or stove (the efficiency in the House tab). The lowest number is the cheapest heat.",
+    ],
+  },
   smartHeating: {
     title: "Smart heating control",
     text: [
@@ -125,6 +159,13 @@ export const GLOSSARY = {
       "A radiator warms the wall behind it. At an outside wall some of this heat goes outdoors: about 1% with good insulation, 5% or more at thin walls or in front of a window.",
       "A radiator under the window still feels good, because it stops the cold air that falls from the glass.",
       "A fridge has to cool against the air around it, so it uses more next to a stove, an oven or a radiator.",
+    ],
+  },
+  solarBalance: {
+    title: "Power that is left over",
+    text: [
+      "Your house uses the solar power first, and the battery is filled. What is still left over goes to the grid, or is lost.",
+      "A month here has 30 days like the day you see in each season. So it is a good estimate, not the exact bill.",
     ],
   },
   sellSolar: {

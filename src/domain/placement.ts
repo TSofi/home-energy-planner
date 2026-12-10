@@ -148,6 +148,18 @@ export function movedTo(room: Room, p: PlacedObject, x: number, y: number, turnD
   return best?.place ?? null;
 }
 
+/** Lamps hang from a beam. It runs along x (true) or y: under a sloped roof with the ridge, otherwise the shorter way. */
+export const beamAlongX = (room: Pick<Room, "roof" | "lengthM" | "widthM">): boolean => room.roof !== null || room.lengthM < room.widthM;
+
+/** A lamp that comes so near to the beam of another one hangs on the same beam. */
+const SAME_BEAM_M = 0.4;
+/** The place of a lamp, moved to the beam of another lamp when that is near. */
+export function onSameBeam(room: Room, place: Place, others: Pick<PlacedObject, "x" | "y">[]): Place {
+  const across = beamAlongX(room) ? "y" : "x";
+  const near = others.map((o) => o[across]).sort((a, b) => Math.abs(a - place[across]) - Math.abs(b - place[across]))[0];
+  return near !== undefined && Math.abs(near - place[across]) <= SAME_BEAM_M ? { ...place, [across]: near } : place;
+}
+
 /** Places all objects: first those the user has moved, then the others where there is space. */
 export function placeObjects(room: Room): PlacedObject[] {
   const walls = roomSurfaces(room).filter((s) => s.kind === "wall");
@@ -259,6 +271,17 @@ export function placeObjects(room: Room): PlacedObject[] {
   }
   for (const a of byRank.filter((x) => !fits(x))) {
     const { mount } = catalogItem(a.type);
+    const lamp = mount === "ceiling" && placed.find((p) => p.mount === "ceiling");
+    if (lamp) {
+      // The next lamp hangs beside the first one, on the same beam.
+      const [w, d, h] = sizeOf(a);
+      const beside = [0.8, -0.8, 1.6, -1.6, 0.5, -0.5, 2.4, -2.4].map((by) => (beamAlongX(room) ? { x: lamp.x + by, y: lamp.y } : { x: lamp.x, y: lamp.y + by }));
+      const spot = beside.find((p) => isFree({ ...p, turnDeg: 0, z: liftOf(room, a, p.x, p.y), w, d, h }));
+      if (spot) {
+        add(a, { ...spot, turnDeg: 0 }, liftOf(room, a, spot.x, spot.y));
+        continue;
+      }
+    }
     if (mount === "wall" || mount === "counter") {
       const onTable = mount === "counter" ? findOnTable(a) : null;
       const spot = onTable ?? findAtWall(a, mount === "counter" ? SHELF_HEIGHT : undefined);

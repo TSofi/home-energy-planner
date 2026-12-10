@@ -7,9 +7,10 @@ import { AddObjectButton } from "../components/AddObjectDialog";
 import { EnergyCard } from "../components/EnergyCard";
 import { NumberField, TextField } from "../components/fields";
 import { InfoTip } from "../components/InfoTip";
-import { HeatShareField, PoolFields, SourceField, WhenField, fireText } from "../components/ObjectFields";
+import { BulbFields, HeatShareField, PoolFields, SourceField, WhenField, fireText } from "../components/ObjectFields";
 import { PoolCard } from "../components/PoolCard";
 import { RoomHeatFields } from "../components/RoomHeatFields";
+import { ShadowRow } from "../components/ShadowQuestions";
 import type { SeasonQuestion } from "../components/SeasonBar";
 import { WeatherCard } from "../components/WeatherCard";
 import type { ProjectAction } from "../state/projectReducer";
@@ -20,12 +21,13 @@ interface Props {
   dispatch: (action: ProjectAction) => void;
   onOpenRoom: (roomId: string) => void;
   onSeason: (question: SeasonQuestion) => void;
+  onPrices: () => void;
 }
 
 /** From the ground floor up, then the basements: a new floor always appears right above the buttons that add it. */
 const floorOrder = (a: Floor, b: Floor) => Number(a.level < 0) - Number(b.level < 0) || Math.abs(a.level) - Math.abs(b.level);
 
-export function HouseEditorPage({ project, dispatch, onOpenRoom, onSeason }: Props) {
+export function HouseEditorPage({ project, dispatch, onOpenRoom, onSeason, onPrices }: Props) {
   const { house } = project;
   const floors = [...house.floors].sort(floorOrder);
   const [added, setAdded] = useState<string | null>(null);
@@ -54,10 +56,14 @@ export function HouseEditorPage({ project, dispatch, onOpenRoom, onSeason }: Pro
           {house.floors.length} floor(s), {house.floors.reduce((n, f) => n + f.rooms.length, 0)} room(s),{" "}
           {house.floors.reduce((m2, f) => m2 + f.rooms.reduce((s, r) => s + roomArea(r), 0), 0).toFixed(1)} m²
         </span>
+        <ShadowRow house={house} onSave={(shadow, topFaces) => {
+            dispatch({ type: "setShadow", shadow });
+            if (topFaces !== house.topFaces) dispatch({ type: "setTopFaces", topFaces });
+          }} />
       </section>
 
       <WeatherCard climate={project.climate} dispatch={dispatch} onAsk={onSeason} />
-      <EnergyCard project={project} dispatch={dispatch} />
+      <EnergyCard project={project} dispatch={dispatch} onPrices={onPrices} />
 
       {floors.length === 0 && <p className="empty">This house has no floors yet. Add one to start.</p>}
       {floors.map((floor) => (
@@ -100,7 +106,7 @@ function confirmDelete(what: string, name: string, children: number, childName: 
   return window.confirm(`Delete ${what} "${name}" with its ${children} ${childName}?`);
 }
 
-interface FloorProps extends Omit<Props, "project" | "onSeason"> {
+interface FloorProps extends Omit<Props, "project" | "onSeason" | "onPrices"> {
   floor: Floor;
   floors: Floor[];
   house: House;
@@ -293,6 +299,8 @@ function ObjectRow({ appliance, house, dispatch }: { appliance: Appliance; house
         <td data-label="Power">
           {appliance.type === "wood_stove" ? (
             <span className="muted">{fireText(appliance, house)}</span>
+          ) : appliance.type === "lighting" ? (
+            <BulbFields {...props} />
           ) : (
             <NumberField
               label={appliance.type === "pool" ? "Power of the heater" : "Power"}

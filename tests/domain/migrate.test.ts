@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { fitRoom, roomArea, simulateDay } from "../../src/engine";
 import { exampleProject } from "../../src/domain/exampleHouse";
+import { noShadow } from "../../src/domain/defaults";
 import { migrateProject } from "../../src/domain/migrate";
+import { simulateHouse } from "../../src/domain/simulateHouse";
 import { projectFromJson } from "../../src/storage/jsonTransfer";
 // The example house as version 1 of the app saved it.
 import v1 from "../fixtures/project-v1.json";
@@ -15,12 +17,16 @@ import v4 from "../fixtures/project-v4.json";
 import v5 from "../fixtures/project-v5.json";
 // The version 6 example house with solar panels, a battery, sold power and smart heating.
 import v6 from "../fixtures/project-v6.json";
+// The version 7 example house in summer, with solar panels in two places.
+import v7 from "../fixtures/project-v7.json";
+// The version 8 example house with trees on two sides, one wall without them, and a lamp with 5 bulbs.
+import v8 from "../fixtures/project-v8.json";
 
 describe("houses saved by version 1", () => {
   it("import with everything the user entered, plus default heat values", () => {
     const result = projectFromJson(JSON.stringify(v1));
     if (!result.ok) throw new Error(result.errors.join("\n"));
-    expect(result.project.schemaVersion).toBe(7);
+    expect(result.project.schemaVersion).toBe(9);
     expect(result.project.tariff).toEqual(v1.tariff);
     expect(result.project.climate).toMatchObject({ coldestC: 0, warmestC: 8, groundC: 10 });
     result.project.house.floors.forEach((floor, f) =>
@@ -190,5 +196,47 @@ describe("houses saved by version 6", () => {
     expect(day.totalKWh).toBeCloseTo(27.020595794541475, 6);
     expect(day.monthlyCost).toBeCloseTo(242.30332085595037, 6);
     expect(day.solarKWh).toBeCloseTo(4.994085630545009, 6);
+  });
+});
+
+describe("houses saved by version 7", () => {
+  it("give the same results; there are no trees around the house", () => {
+    const result = projectFromJson(JSON.stringify(v7));
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    expect(result.project.house.shadow).toEqual(noShadow());
+    expect(result.project.climate.season).toBe("summer");
+    expect(result.project.house.electricity.solar!.groups.map((g) => g.shadow)).toEqual(["morning", "none"]);
+    const day = simulateHouse(result.project);
+    // Recorded from the version 7 engine.
+    expect(day.totalKWh).toBeCloseTo(13.718063695895323, 6);
+    expect(day.dailyCost).toBeCloseTo(2.564558081278861, 6);
+    expect(day.solarKWh).toBeCloseTo(21.905908632695905, 6);
+    expect(day.rooms[0].heat.maxC).toBeCloseTo(27.89487089832195, 6);
+  });
+});
+
+describe("houses saved by version 8", () => {
+  const sunOf = (bareInWinter: boolean) => {
+    const result = projectFromJson(JSON.stringify({ ...v8, house: { ...v8.house, shadow: { ...v8.house.shadow, bareInWinter } } }));
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    const day = simulateHouse(result.project);
+    return { project: result.project, day, sunW: day.rooms[1].heat.gains.sunW.reduce((a, b) => a + b, 0) };
+  };
+
+  it("give the same results; the shadow now says which trees make it", () => {
+    // Recorded from the version 8 engine.
+    const leafy = sunOf(true);
+    expect(leafy.day.monthlyCost).toBeCloseTo(306.0889841773891, 6);
+    expect(leafy.sunW).toBeCloseTo(215426.8075313251, 3);
+    const green = sunOf(false);
+    expect(green.day.monthlyCost).toBeCloseTo(313.7716367254878, 6);
+    expect(green.sunW).toBeCloseTo(119064.54750415494, 3);
+
+    const { house } = leafy.project;
+    expect(house.shadow.map((s) => s.when)).toEqual(["none", "morning", "most", "none"]);
+    expect(house.shadow[2].by).toBe("leafy");
+    expect(green.project.house.shadow[2].by).toBe("evergreen");
+    expect(house.floors[0].rooms[1].walls[1].shadow).toEqual({ when: "none", by: "leafy" });
+    expect(house.floors[0].rooms[0].trees).toEqual([]);
   });
 });

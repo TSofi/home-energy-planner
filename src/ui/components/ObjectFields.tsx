@@ -14,7 +14,7 @@ import {
   type Pool,
 } from "../../engine";
 import { SOURCE_LABELS } from "../../domain/catalog";
-import { FIRE_HOURS_RANGE, FIRE_WOOD_RANGE, POOL_DEPTH_RANGE, POOL_RANGE, WATER_RANGE } from "../../domain/validate";
+import { BULBS_RANGE, FIRE_HOURS_RANGE, FIRE_WOOD_RANGE, POOL_DEPTH_RANGE, POOL_RANGE, WATER_RANGE } from "../../domain/validate";
 import { NumberField, TimeField } from "./fields";
 import { InfoTip } from "./InfoTip";
 import { Select } from "./Select";
@@ -35,6 +35,20 @@ export function sourceOptions(appliance: Appliance, house: House): (ApplianceSou
   );
   const electric = !burnsFuelOnly(appliance.type) && (hasElectricity(house) || appliance.source === undefined);
   return [...(electric ? ["" as const] : []), ...there];
+}
+
+/** Power of a lamp: so many bulbs of so many watts. One bulb, until the user says that there are more. */
+export function BulbFields({ appliance, update, hideLabel }: ObjectProps) {
+  const bulbs = appliance.bulbs ?? 1;
+  const eachW = appliance.powerW / bulbs;
+  const set = (n: number, watts: number) => update({ bulbs: n, powerW: Math.round(n * watts * 100) / 100 });
+  return (
+    <span className="bulb-fields">
+      <NumberField label="Light bulbs" info={hideLabel ? undefined : "bulbs"} hideLabel={hideLabel} value={bulbs} {...BULBS_RANGE} integer onChange={(n) => set(n, eachW)} />
+      <span className="times">{hideLabel && "bulbs "}×</span>
+      <NumberField label="Each bulb" hideLabel={hideLabel} unit="W" value={eachW} min={0} step={1} decimals={1} onChange={(watts) => set(bulbs, watts)} />
+    </span>
+  );
 }
 
 /** Where the heat (or the power) of an object comes from. */

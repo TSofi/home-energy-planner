@@ -1,5 +1,5 @@
 import type { Appliance, ApplianceType, DoorKind, HeatSourceKind, People, Project, RoomWindow, TimeRange, Wall } from "../engine";
-import { newDoor, newHeatSource } from "./defaults";
+import { newDoor, newHeatSource, noShadow } from "./defaults";
 
 /** Made-up example: a two-storey family house. Loaded on first start. */
 
@@ -50,7 +50,7 @@ const people = (adults: number, children: number, ...schedule: [string, string][
 
 export function exampleProject(): Project {
   return {
-    schemaVersion: 7,
+    schemaVersion: 9,
     seasons: {},
     tariff: { pricePerKWh: 0.28, currency: "EUR" },
     climate: { coldestC: -2, warmestC: 6, warmFrom: "14:00", warmTo: "16:00", sunshineHours: 4, season: "winter", groundC: 10 },
@@ -59,6 +59,7 @@ export function exampleProject(): Project {
       id: "example-house",
       name: "Example family house",
       topFaces: "N",
+      shadow: noShadow(),
       electricity: { grid: true, solar: null },
       heatSources: [newHeatSource("gas")],
       smartHeating: null,
@@ -71,6 +72,7 @@ export function exampleProject(): Project {
           rooms: [
             {
               id: "r-kitchen",
+              trees: [],
               name: "Kitchen",
               shape: { kind: "rect" },
               roof: null,
@@ -101,6 +103,7 @@ export function exampleProject(): Project {
             },
             {
               id: "r-living",
+              trees: [],
               name: "Living room",
               shape: { kind: "rect" },
               roof: null,
@@ -121,6 +124,7 @@ export function exampleProject(): Project {
             },
             {
               id: "r-bath",
+              trees: [],
               name: "Bathroom",
               shape: { kind: "rect" },
               roof: null,
@@ -142,6 +146,7 @@ export function exampleProject(): Project {
             },
             {
               id: "r-garage",
+              trees: [],
               name: "Garage",
               shape: { kind: "rect" },
               roof: null,
@@ -166,6 +171,7 @@ export function exampleProject(): Project {
           rooms: [
             {
               id: "r-bedroom",
+              trees: [],
               name: "Bedroom",
               shape: { kind: "rect" },
               roof: null,
@@ -184,6 +190,7 @@ export function exampleProject(): Project {
             },
             {
               id: "r-kids",
+              trees: [],
               name: "Kids' room",
               shape: { kind: "rect" },
               roof: null,

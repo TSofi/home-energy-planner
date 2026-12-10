@@ -109,25 +109,33 @@ export function solarShare(solar: Pick<SolarPanels, "groups">): number {
 // Places of a house
 // ---------------------------------------------------------------------------
 
-/** What the user says about the roof. `known` = the house has rooms under a sloped roof, so the app knows it. */
-export const ROOF_KINDS = ["known", "sidesA", "sidesB", "four", "flat", "none"] as const;
+/** What the user says about the shape of the roof. */
+export const ROOF_KINDS = ["two", "four", "flat", "none"] as const;
 export type RoofKind = (typeof ROOF_KINDS)[number];
+export const ROOF_LABELS: Record<RoofKind, string> = { two: "Two sloped sides", four: "Four sloped sides", flat: "Flat roof", none: "No panels on the roof" };
 
-export const isRoofKnown = (house: House): boolean => house.floors.some((f) => f.rooms.some(hasSlopedRoof));
+export const roomsUnderRoof = (house: House) => house.floors.flatMap((f) => f.rooms).filter(hasSlopedRoof);
 
 const lower = (c: Compass) => COMPASS_LABELS[c].toLowerCase();
+const turned = (c: Compass, steps: number): Compass => COMPASS[(COMPASS.indexOf(c) + steps + 8) % 8];
 
-/** The question about the roof, with the directions of this house. */
-export function roofKindLabels(house: House): Partial<Record<RoofKind, string>> {
-  const side = (i: number) => lower(wallCompass(house.topFaces, i));
-  const rest = { flat: "Flat", none: "No panels on the roof" };
-  if (isRoofKnown(house)) return { known: "Sloped, as in your rooms under the roof", ...rest };
-  return {
-    sidesA: `Sloped, two sides: ${side(0)} and ${side(2)}`,
-    sidesB: `Sloped, two sides: ${side(1)} and ${side(3)}`,
-    four: "Sloped, four sides",
-    ...rest,
-  };
+/** The directions a roof can have. The first side says it all: the others are opposite or at right angles. */
+export const roofDirections = (kind: RoofKind): Compass[] => (kind === "two" ? ["N", "NE", "E", "SE"] : kind === "four" ? ["N", "NE"] : []);
+const sidesOf = (kind: RoofKind, first: Compass): Compass[] => (kind === "two" ? [0, 4] : [0, 2, 4, 6]).map((steps) => turned(first, steps));
+/** "North and south" */
+export const directionText = (kind: RoofKind, first: Compass): string => {
+  const [one, ...rest] = sidesOf(kind, first);
+  return `${COMPASS_LABELS[one]}${rest.slice(0, -1).map((c) => `, ${lower(c)}`).join("")} and ${lower(rest[rest.length - 1])}`;
+};
+
+/** The direction that belongs to some sides of a roof, or null. */
+export const directionOf = (kind: RoofKind, faces: Compass[]): Compass | null =>
+  faces.length === 0 ? null : (roofDirections(kind).find((first) => faces.every((f) => sidesOf(kind, first).includes(f))) ?? null);
+
+/** How the house has to be turned so that its rooms under the roof fit to a roof with two sides; the shorter way. */
+export function houseTurnedFor(house: House, first: Compass): Compass {
+  const steps = (COMPASS.indexOf(first) - COMPASS.indexOf(house.topFaces) + 8) % 4;
+  return turned(house.topFaces, steps > 2 ? steps - 4 : steps);
 }
 
 /** Edges, chimney and roof windows leave about this much of a roof. */
@@ -141,53 +149,45 @@ function topFloorArea(house: House): number {
   return top ? top.rooms.reduce((sum, r) => sum + roomArea(r), 0) : 0;
 }
 
-/** The roof sides of a house as places for panels, still empty. */
-export function roofPlaces(house: House, kind: RoofKind): PanelGroup[] {
-  const place = (side: number, areaM2: number, tiltDeg: number): PanelGroup => {
-    const faces = wallCompass(house.topFaces, side);
-    return newPanelGroup({ place: "roof", name: `Roof, ${lower(faces)} side`, peakKW: 0, faces, tiltDeg, areaM2: m2(areaM2) });
-  };
+/** The roof sides of a house as places for panels, still empty. `first`: one of roofDirections(kind). */
+export function roofPlaces(house: House, kind: RoofKind, first: Compass): PanelGroup[] {
+  const place = (faces: Compass, areaM2: number, tiltDeg = USUAL_SLOPE): PanelGroup =>
+    newPanelGroup({ place: "roof", name: `Roof, ${lower(faces)} side`, peakKW: 0, faces, tiltDeg, areaM2: m2(areaM2) });
   const area = topFloorArea(house);
-  const sloped = area / Math.cos((USUAL_SLOPE * Math.PI) / 180);
-  switch (kind) {
-    case "known": {
-      const attics = house.floors.flatMap((f) => f.rooms).filter(hasSlopedRoof);
-      return [0, 2].map((side) => {
-        const sides = attics.flatMap((room) => roomSurfaces(room).filter((s) => s.kind === "roof" && s.side === side).map((s) => ({ s, room })));
-        const free = sides.reduce((sum, { s, room }) => sum + s.areaM2 - room.walls[s.index].windows.reduce((all, w) => all + boxAreaM2(w), 0), 0);
-        return place(side, free, Math.round(sides[0]?.s.tiltDeg ?? USUAL_SLOPE));
-      });
-    }
-    case "sidesA":
-      return [0, 2].map((side) => place(side, sloped / 2, USUAL_SLOPE));
-    case "sidesB":
-      return [1, 3].map((side) => place(side, sloped / 2, USUAL_SLOPE));
-    case "four":
-      return [0, 1, 2, 3].map((side) => place(side, sloped / 4, USUAL_SLOPE));
-    case "flat":
-      return [newPanelGroup({ place: "flat", name: "Flat roof", peakKW: 0, faces: BEST.faces, tiltDeg: BEST.tiltDeg, areaM2: m2(area) })];
-    case "none":
-      return [];
-  }
+  if (kind === "none") return [];
+  if (kind === "flat") return [newPanelGroup({ place: "flat", name: "Flat roof", peakKW: 0, faces: BEST.faces, tiltDeg: BEST.tiltDeg, areaM2: m2(area) })];
+
+  const sides = sidesOf(kind, first);
+  const attics = roomsUnderRoof(house);
+  if (kind === "four" || attics.length === 0) return sides.map((faces) => place(faces, area / Math.cos((USUAL_SLOPE * Math.PI) / 180) / sides.length));
+  // The rooms under the roof say how big and steep it is. Their upper side looks like the top wall, or nearest to it.
+  const top = houseTurnedFor(house, first);
+  return sides.map((faces) => {
+    const parts = attics.flatMap((room) => roomSurfaces(room).filter((s) => s.kind === "roof" && wallCompass(top, s.side) === faces).map((s) => ({ s, room })));
+    const free = parts.reduce((sum, { s, room }) => sum + s.areaM2 - room.walls[s.index].windows.reduce((all, w) => all + boxAreaM2(w), 0), 0);
+    return place(faces, free, Math.round(parts[0]?.s.tiltDeg ?? USUAL_SLOPE));
+  });
 }
 
 /** A place besides the roof, still empty. */
 export function extraPlace(house: House, place: "garage" | "garden" | "wall" | "other"): PanelGroup {
-  const sunny = [0, 1, 2, 3].map((side) => wallCompass(house.topFaces, side)).sort((a, b) => lightOn(b, 90) - lightOn(a, 90))[0];
+  const side = [0, 1, 2, 3].sort((a, b) => lightOn(wallCompass(house.topFaces, b), 90) - lightOn(wallCompass(house.topFaces, a), 90))[0];
+  const sunny = wallCompass(house.topFaces, side);
   switch (place) {
     case "garage":
       return newPanelGroup({ place, name: "Roof of the garage", peakKW: 0, faces: sunny, tiltDeg: 15, areaM2: 18 });
     case "garden":
       return newPanelGroup({ place, name: "Garden", peakKW: 0, faces: BEST.faces, tiltDeg: BEST.tiltDeg, areaM2: 20 });
     case "wall":
-      return newPanelGroup({ place, name: `Wall or balcony, ${lower(sunny)} side`, peakKW: 0, faces: sunny, tiltDeg: 90, areaM2: 5 });
+      return newPanelGroup({ place, name: `Wall or balcony, ${lower(sunny)} side`, peakKW: 0, faces: sunny, tiltDeg: 90, areaM2: 5, shadow: house.shadow[side].when });
     case "other":
       return newPanelGroup({ place, name: "Another place", peakKW: 0, areaM2: 20 });
   }
 }
 
-/** The best roof side when nobody has said anything about the roof yet. */
+/** The best roof side of a house that stands as it is drawn, when nobody has said anything about the roof yet. */
 export function bestRoofPlace(house: House): PanelGroup {
-  const places = isRoofKnown(house) ? roofPlaces(house, "known") : [...roofPlaces(house, "sidesA"), ...roofPlaces(house, "sidesB")];
+  const along = (side: number) => roofPlaces(house, "two", directionOf("two", [wallCompass(house.topFaces, side)])!);
+  const places = roomsUnderRoof(house).length > 0 ? along(0) : [...along(0), ...along(1)];
   return places.sort((a, b) => placeShare(b) - placeShare(a))[0];
 }

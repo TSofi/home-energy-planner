@@ -11,6 +11,9 @@ export interface SeasonResult {
   comfortable: number;
   rooms: number;
   monthlyCost: number;
+  /** Solar power of a day: all of it, and what the house does not need. */
+  solarKWh: number;
+  solarUnusedKWh: number;
   /** The user has not been asked about this season yet. */
   suggested: boolean;
 }
@@ -27,6 +30,8 @@ export function compareSeasons(project: Project): SeasonResult[] {
       comfortable: result.rooms.filter(isComfortable).length,
       rooms: result.rooms.length,
       monthlyCost: result.monthlyCost,
+      solarKWh: result.solarKWh,
+      solarUnusedKWh: result.solarUnusedKWh,
       suggested: !shown && !project.seasons[season],
     };
   });

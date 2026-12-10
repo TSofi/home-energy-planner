@@ -1,0 +1,800 @@
+{
+  "schemaVersion": 8,
+  "seasons": {},
+  "tariff": {
+    "pricePerKWh": 0.28,
+    "currency": "EUR"
+  },
+  "climate": {
+    "coldestC": -2,
+    "warmestC": 6,
+    "warmFrom": "14:00",
+    "warmTo": "16:00",
+    "sunshineHours": 4,
+    "season": "winter",
+    "groundC": 10
+  },
+  "options": {
+    "sun": true,
+    "people": true
+  },
+  "house": {
+    "id": "example-house",
+    "name": "Example family house",
+    "topFaces": "N",
+    "shadow": {
+      "sides": [
+        "none",
+        "morning",
+        "most",
+        "none"
+      ],
+      "bareInWinter": true
+    },
+    "electricity": {
+      "grid": true,
+      "solar": null
+    },
+    "heatSources": [
+      {
+        "kind": "gas",
+        "pricePerUnit": 1.1,
+        "efficiency": 0.92,
+        "unit": "m³"
+      }
+    ],
+    "smartHeating": null,
+    "garden": [],
+    "floors": [
+      {
+        "id": "f-ground",
+        "name": "Ground floor",
+        "level": 0,
+        "rooms": [
+          {
+            "id": "r-kitchen",
+            "name": "Kitchen",
+            "shape": {
+              "kind": "rect"
+            },
+            "roof": null,
+            "lengthM": 5,
+            "widthM": 3.5,
+            "ceilingHeightM": 2.6,
+            "insulation": "medium",
+            "walls": [
+              {
+                "outside": true,
+                "windows": [
+                  {
+                    "id": "w-kitchen",
+                    "widthCm": 140,
+                    "heightCm": 120,
+                    "fromLeftCm": 180,
+                    "sillCm": 100,
+                    "glass": "double",
+                    "shade": "none"
+                  }
+                ],
+                "doors": []
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": []
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": [
+                  {
+                    "id": "d-kitchen",
+                    "kind": "inside",
+                    "widthCm": 80,
+                    "heightCm": 200,
+                    "fromLeftCm": 60
+                  }
+                ]
+              },
+              {
+                "outside": true,
+                "windows": [],
+                "doors": []
+              }
+            ],
+            "people": {
+              "adults": 1,
+              "children": 0,
+              "schedule": [
+                {
+                  "start": "07:00",
+                  "end": "07:45"
+                },
+                {
+                  "start": "17:30",
+                  "end": "19:00"
+                }
+              ]
+            },
+            "targetTempC": 20,
+            "appliances": [
+              {
+                "id": "a-fridge",
+                "name": "Fridge",
+                "type": "fridge",
+                "powerW": 45,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ]
+              },
+              {
+                "id": "a-heater-kitchen",
+                "name": "Radiator",
+                "type": "heater",
+                "powerW": 1000,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true,
+                "source": "gas"
+              },
+              {
+                "id": "a-kettle",
+                "name": "Kettle",
+                "type": "kettle",
+                "powerW": 2000,
+                "standbyW": 0,
+                "schedule": [],
+                "use": {
+                  "times": 4,
+                  "minutes": 4
+                }
+              },
+              {
+                "id": "a-air-fryer",
+                "name": "Air fryer",
+                "type": "air_fryer",
+                "powerW": 1500,
+                "standbyW": 0,
+                "schedule": [],
+                "use": {
+                  "times": 1,
+                  "minutes": 20
+                }
+              },
+              {
+                "id": "a-mixer",
+                "name": "Mixer",
+                "type": "mixer",
+                "powerW": 400,
+                "standbyW": 0,
+                "schedule": [],
+                "use": {
+                  "times": 1,
+                  "minutes": 5
+                }
+              },
+              {
+                "id": "a-dishwasher",
+                "name": "Dishwasher",
+                "type": "dishwasher",
+                "powerW": 700,
+                "standbyW": 0,
+                "schedule": [],
+                "use": {
+                  "times": 1,
+                  "minutes": 90
+                }
+              },
+              {
+                "id": "a-island",
+                "name": "Kitchen island",
+                "type": "island",
+                "powerW": 0,
+                "standbyW": 0,
+                "schedule": []
+              },
+              {
+                "id": "a-stove",
+                "name": "Electric stove",
+                "type": "stove",
+                "powerW": 2500,
+                "standbyW": 2,
+                "schedule": [
+                  {
+                    "start": "07:15",
+                    "end": "07:30"
+                  },
+                  {
+                    "start": "18:00",
+                    "end": "19:00"
+                  }
+                ]
+              },
+              {
+                "id": "a-kitchen-lights",
+                "name": "Kitchen lights",
+                "type": "lighting",
+                "powerW": 40,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "06:30",
+                    "end": "07:45"
+                  },
+                  {
+                    "start": "17:30",
+                    "end": "22:00"
+                  }
+                ],
+                "bulbs": 5
+              }
+            ]
+          },
+          {
+            "id": "r-living",
+            "name": "Living room",
+            "shape": {
+              "kind": "rect"
+            },
+            "roof": null,
+            "lengthM": 6,
+            "widthM": 4,
+            "ceilingHeightM": 2.6,
+            "insulation": "medium",
+            "walls": [
+              {
+                "outside": false,
+                "windows": [],
+                "doors": [
+                  {
+                    "id": "d-living",
+                    "kind": "inside",
+                    "widthCm": 80,
+                    "heightCm": 200,
+                    "fromLeftCm": 60
+                  }
+                ]
+              },
+              {
+                "outside": true,
+                "windows": [
+                  {
+                    "id": "w-living-side",
+                    "widthCm": 120,
+                    "heightCm": 130,
+                    "fromLeftCm": 140,
+                    "sillCm": 90,
+                    "glass": "double",
+                    "shade": "none"
+                  }
+                ],
+                "doors": [],
+                "shadow": "none"
+              },
+              {
+                "outside": true,
+                "windows": [
+                  {
+                    "id": "w-living-door",
+                    "widthCm": 240,
+                    "heightCm": 220,
+                    "fromLeftCm": 180,
+                    "sillCm": 0,
+                    "glass": "double",
+                    "shade": "outside"
+                  }
+                ],
+                "doors": []
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": []
+              }
+            ],
+            "people": {
+              "adults": 2,
+              "children": 2,
+              "schedule": [
+                {
+                  "start": "19:00",
+                  "end": "22:00"
+                }
+              ]
+            },
+            "targetTempC": 21,
+            "appliances": [
+              {
+                "id": "a-tv",
+                "name": "TV",
+                "type": "tv",
+                "powerW": 110,
+                "standbyW": 0.5,
+                "schedule": [
+                  {
+                    "start": "19:00",
+                    "end": "23:30"
+                  }
+                ]
+              },
+              {
+                "id": "a-ac-living",
+                "name": "Air conditioner",
+                "type": "ac",
+                "powerW": 700,
+                "standbyW": 2,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true,
+                "acMode": "heat"
+              },
+              {
+                "id": "a-sofa",
+                "name": "Sofa",
+                "type": "sofa",
+                "powerW": 0,
+                "standbyW": 0,
+                "schedule": []
+              },
+              {
+                "id": "a-table",
+                "name": "Table",
+                "type": "table",
+                "powerW": 0,
+                "standbyW": 0,
+                "schedule": []
+              },
+              {
+                "id": "a-living-lights",
+                "name": "Ceiling lights",
+                "type": "lighting",
+                "powerW": 60,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "18:00",
+                    "end": "23:30"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "r-bath",
+            "name": "Bathroom",
+            "shape": {
+              "kind": "rect"
+            },
+            "roof": null,
+            "lengthM": 2.4,
+            "widthM": 2.5,
+            "ceilingHeightM": 2.5,
+            "insulation": "medium",
+            "walls": [
+              {
+                "outside": true,
+                "windows": [
+                  {
+                    "id": "w-bath",
+                    "widthCm": 60,
+                    "heightCm": 80,
+                    "fromLeftCm": 90,
+                    "sillCm": 130,
+                    "glass": "double",
+                    "shade": "none"
+                  }
+                ],
+                "doors": []
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": [
+                  {
+                    "id": "d-bath",
+                    "kind": "inside",
+                    "widthCm": 80,
+                    "heightCm": 200,
+                    "fromLeftCm": 40
+                  }
+                ]
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": []
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": []
+              }
+            ],
+            "people": {
+              "adults": 1,
+              "children": 0,
+              "schedule": [
+                {
+                  "start": "06:30",
+                  "end": "07:15"
+                },
+                {
+                  "start": "21:00",
+                  "end": "21:45"
+                }
+              ]
+            },
+            "targetTempC": 23,
+            "appliances": [
+              {
+                "id": "a-boiler",
+                "name": "Water boiler",
+                "type": "boiler",
+                "powerW": 2000,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "06:00",
+                    "end": "07:30"
+                  },
+                  {
+                    "start": "21:00",
+                    "end": "21:45"
+                  }
+                ]
+              },
+              {
+                "id": "a-washer",
+                "name": "Washing machine",
+                "type": "washing_machine",
+                "powerW": 500,
+                "standbyW": 0,
+                "schedule": [],
+                "use": {
+                  "times": 1,
+                  "minutes": 90
+                }
+              },
+              {
+                "id": "a-floor-heating",
+                "name": "Floor heating",
+                "type": "floor_heating",
+                "powerW": 900,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true
+              }
+            ]
+          },
+          {
+            "id": "r-garage",
+            "name": "Garage",
+            "shape": {
+              "kind": "rect"
+            },
+            "roof": null,
+            "lengthM": 3.6,
+            "widthM": 5,
+            "ceilingHeightM": 2.5,
+            "insulation": "low",
+            "walls": [
+              {
+                "outside": true,
+                "windows": [],
+                "doors": [
+                  {
+                    "id": "d-garage-gate",
+                    "kind": "garage",
+                    "widthCm": 250,
+                    "heightCm": 210,
+                    "fromLeftCm": 55
+                  }
+                ]
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": [
+                  {
+                    "id": "d-garage",
+                    "kind": "inside",
+                    "widthCm": 80,
+                    "heightCm": 200,
+                    "fromLeftCm": 60
+                  }
+                ]
+              },
+              {
+                "outside": true,
+                "windows": [],
+                "doors": []
+              },
+              {
+                "outside": true,
+                "windows": [
+                  {
+                    "id": "w-garage",
+                    "widthCm": 80,
+                    "heightCm": 60,
+                    "fromLeftCm": 210,
+                    "sillCm": 150,
+                    "glass": "double",
+                    "shade": "none"
+                  }
+                ],
+                "doors": []
+              }
+            ],
+            "people": {
+              "adults": 0,
+              "children": 0,
+              "schedule": [
+                {
+                  "start": "07:45",
+                  "end": "08:00"
+                }
+              ]
+            },
+            "targetTempC": 7,
+            "appliances": [
+              {
+                "id": "a-garage-heater",
+                "name": "Garage heater",
+                "type": "garage_heater",
+                "powerW": 2000,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true
+              },
+              {
+                "id": "a-garage-lights",
+                "name": "Lights",
+                "type": "lighting",
+                "powerW": 40,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "07:45",
+                    "end": "08:00"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "f-first",
+        "name": "First floor",
+        "level": 1,
+        "rooms": [
+          {
+            "id": "r-bedroom",
+            "name": "Bedroom",
+            "shape": {
+              "kind": "rect"
+            },
+            "roof": null,
+            "lengthM": 4,
+            "widthM": 4,
+            "ceilingHeightM": 2.5,
+            "insulation": "high",
+            "walls": [
+              {
+                "outside": false,
+                "windows": [],
+                "doors": [
+                  {
+                    "id": "d-bedroom",
+                    "kind": "inside",
+                    "widthCm": 80,
+                    "heightCm": 200,
+                    "fromLeftCm": 40
+                  }
+                ]
+              },
+              {
+                "outside": true,
+                "windows": [
+                  {
+                    "id": "w-bedroom",
+                    "widthCm": 150,
+                    "heightCm": 130,
+                    "fromLeftCm": 125,
+                    "sillCm": 90,
+                    "glass": "double",
+                    "shade": "inside"
+                  }
+                ],
+                "doors": []
+              },
+              {
+                "outside": true,
+                "windows": [],
+                "doors": []
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": []
+              }
+            ],
+            "people": {
+              "adults": 2,
+              "children": 0,
+              "schedule": [
+                {
+                  "start": "22:30",
+                  "end": "06:30"
+                }
+              ]
+            },
+            "targetTempC": 19,
+            "appliances": [
+              {
+                "id": "a-heater-bedroom",
+                "name": "Radiator",
+                "type": "heater",
+                "powerW": 800,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true,
+                "source": "gas"
+              },
+              {
+                "id": "a-bed",
+                "name": "Bed",
+                "type": "bed",
+                "powerW": 0,
+                "standbyW": 0,
+                "schedule": []
+              },
+              {
+                "id": "a-bedroom-lights",
+                "name": "Lights",
+                "type": "lighting",
+                "powerW": 30,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "21:30",
+                    "end": "23:30"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "r-kids",
+            "name": "Kids' room",
+            "shape": {
+              "kind": "rect"
+            },
+            "roof": null,
+            "lengthM": 4,
+            "widthM": 3,
+            "ceilingHeightM": 2.5,
+            "insulation": "high",
+            "walls": [
+              {
+                "outside": false,
+                "windows": [],
+                "doors": [
+                  {
+                    "id": "d-kids",
+                    "kind": "inside",
+                    "widthCm": 80,
+                    "heightCm": 200,
+                    "fromLeftCm": 40
+                  }
+                ]
+              },
+              {
+                "outside": false,
+                "windows": [],
+                "doors": []
+              },
+              {
+                "outside": true,
+                "windows": [
+                  {
+                    "id": "w-kids",
+                    "widthCm": 140,
+                    "heightCm": 130,
+                    "fromLeftCm": 130,
+                    "sillCm": 90,
+                    "glass": "double",
+                    "shade": "inside"
+                  }
+                ],
+                "doors": []
+              },
+              {
+                "outside": true,
+                "windows": [],
+                "doors": []
+              }
+            ],
+            "people": {
+              "adults": 0,
+              "children": 2,
+              "schedule": [
+                {
+                  "start": "15:00",
+                  "end": "19:00"
+                },
+                {
+                  "start": "21:00",
+                  "end": "07:00"
+                }
+              ]
+            },
+            "targetTempC": 21,
+            "appliances": [
+              {
+                "id": "a-heater-kids",
+                "name": "Radiator",
+                "type": "heater",
+                "powerW": 800,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "00:00",
+                    "end": "24:00"
+                  }
+                ],
+                "thermostat": true,
+                "source": "gas"
+              },
+              {
+                "id": "a-kids-lights",
+                "name": "Lights",
+                "type": "lighting",
+                "powerW": 30,
+                "standbyW": 0,
+                "schedule": [
+                  {
+                    "start": "07:00",
+                    "end": "07:45"
+                  },
+                  {
+                    "start": "18:00",
+                    "end": "21:00"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

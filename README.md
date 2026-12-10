@@ -11,10 +11,13 @@ What it does today:
   windows, doors, walls, the ceiling and all objects directly in the picture or type the sizes,
   say which way a wall faces, play the day, and see where the heat comes from and where it goes.
   Changes can be undone.
+- **Trees and other houses** around: single trees are put outside a room and dragged to their place, with
+  kind, height and width; the app calculates when their shadow falls on the windows. For many trees or a
+  building, a whole side of the house can be in shadow.
 - **Objects** in rooms: heaters, kitchen, bathroom, electronics, furniture, pools and own objects,
-  each with typical values to edit. Used at clock times or "so many times a day".
+  each with typical values to edit; lamps by the number of light bulbs. Used at clock times or "so many times a day".
 - **Energy**: electricity from the grid, solar panels with a battery, gas, bottled gas, oil,
-  pellets, wood, district heating, heat pump; each with its own price. Every heater can run on a
+  pellets, wood, district heating, heat pump. Every heater can run on a
   different one, also on solar panels only. A house can have no electricity at all (tents).
 - **Seasons**: buttons for winter, spring / autumn and summer on every page. The first time, the app asks
   before it changes anything: heating and stoves on or off, open windows, air conditioners, outdoor
@@ -24,10 +27,12 @@ What it does today:
   with each other, the outdoors and the ground. Heaters with a thermostat use only what the room
   needs. Sunshine and body heat can be switched on and off. See [Heat model](#heat-model).
 - **"i" buttons** next to less common words, with a simple explanation.
-- **Tariff**: one flat price per kWh of electricity, in EUR.
+- **Tariff**: all prices in one place, in EUR: electricity (one flat price per kWh), sold solar power and
+  every fuel, with what 1 kWh of heat costs with each of them, and how much solar power is left over per
+  day and month in every season.
 - **Simulation**: one day, minute by minute (1440 steps).
 - **Solar panels** in several places: a short questionnaire asks where there is space (roof sides, garage,
-  garden, wall), how much, and when trees or houses throw shadow on it, then spreads the panels over the
+  garden, wall), which way the roof looks, how much space, and when trees or houses throw shadow on it, then spreads the panels over the
   best places.
 - **Advice**: judges comfort, heat loss and costs, names the reason when a room is too hot, and lists
   improvements with how it is now. Every idea is simulated in
@@ -92,6 +97,7 @@ src/
     placeEffects.ts        what the place of a radiator or fridge changes
     seasons.ts             usual weather and suggested choices per season; changing the season
     seasonCompare.ts       the same house in all seasons
+    trees.ts               where trees can stand, and the same tree seen from another room
     solarPlaces.ts         how good a place for solar panels is; spreads panels over places
     labels.ts              names of choices shown to the user
     catalog.ts             all objects that can be added, with typical values and sizes
@@ -117,7 +123,8 @@ src/
     room3d.ts              geometry of the 3D view: projection, dragging, sunlit spots
     openings.ts            free places for new windows and doors
     components/            input fields, ScheduleEditor, RoomScene (3D view), ObjectFields,
-                           AddObjectDialog, TimesField, EnergyCard, SolarQuestions, WeatherCard, SeasonBar,
+                           AddObjectDialog, TimesField, EnergyCard, SolarQuestions,
+                           RoofChoice, ShadowQuestions, TreeEditor, SolarBalance, WeatherCard, SeasonBar,
                            SeasonCompare, PoolCard, AdvicePanel, InfoTip, AdminPanel, HeatResults,
                            LoadCurveChart and TemperatureChart (plain SVG)
     glossary.ts            texts of the "i" buttons
@@ -139,30 +146,37 @@ hand-written SVG, so there is no chart library.
 A project is a plain JSON object. This is exactly what is saved and exported.
 
 ```ts
-interface Project   { schemaVersion: 7; house: House; tariff: Tariff; climate: Climate;  // of the shown season
+interface Project   { schemaVersion: 9; house: House; tariff: Tariff; climate: Climate;  // of the shown season
                       options: ModelOptions; seasons: Partial<Record<Season, SeasonPlan>> }
 interface SeasonPlan { climate: Climate; heating: boolean; stoves: boolean; ac: "asSet" | "heat" | "cool" | "off";
                       coolToC: number; airing: boolean; outdoorPool: boolean }  // airing = windows are opened
 interface ModelOptions { sun: boolean; people: boolean }          // counted in the rooms or not
 interface Climate   { coldestC: number; warmestC: number; warmFrom: string; warmTo: string;  // "HH:MM"
                       sunshineHours: number; season: "winter" | "spring" | "summer"; groundC: number }
-interface House     { id: string; name: string; topFaces: Compass; electricity: ElectricitySupply;
+interface House     { id: string; name: string; topFaces: Compass; shadow: WallShadow[];  // top, right, bottom, left
+                      electricity: ElectricitySupply;
                       heatSources: HeatSource[]; smartHeating: { setbackC: number } | null;
                       floors: Floor[]; garden: Appliance[] }
+type Shadow         = "none" | "morning" | "afternoon" | "most"
+type TreeKind       = "leafy" | "light" | "evergreen"
+interface WallShadow { when: Shadow; by: TreeKind | "building" }
+interface Tree      { id: string; kind: TreeKind; x: number; y: number;    // on the plan of the room, outside it
+                      heightM: number; widthM: number }
 interface ElectricitySupply { grid: boolean; solar: SolarPanels | null }
 interface SolarPanels { groups: PanelGroup[]; batteryKWh: number; sellPrice: number | null }  // null = not sold
 interface PanelGroup { id: string; place: "roof" | "flat" | "garage" | "garden" | "wall" | "other"; name: string;
                       peakKW: number; faces: Compass; tiltDeg: number;   // 0 kW = a place without panels
-                      shadow: "none" | "morning" | "afternoon" | "most"; areaM2: number | null }
+                      shadow: Shadow; areaM2: number | null }
 interface HeatSource { kind: HeatSourceKind; pricePerUnit: number; unit: string; efficiency: number }
 interface Floor     { id: string; name: string; level: number; rooms: Room[] }   // level 0 = ground floor
 interface Room      { id: string; name: string; shape: RoomShape; lengthM: number; widthM: number;
                       ceilingHeightM: number; roof: { lowWallM: number } | null;  // sloped roof
                       insulation: "none" | "low" | "medium" | "high"; walls: Wall[];  // clockwise from the top of the plan
-                      people: People; targetTempC: number; appliances: Appliance[] }
+                      people: People; targetTempC: number; appliances: Appliance[]; trees: Tree[] }
 type RoomShape      = { kind: "rect" } | { kind: "oval" }
                     | { kind: "L"; corner: 0 | 1 | 2 | 3; cutLengthM: number; cutWidthM: number }
-interface Wall      { outside: boolean; windows: RoomWindow[]; doors: Door[] }
+interface Wall      { outside: boolean; windows: RoomWindow[]; doors: Door[];
+                      shadow?: WallShadow }                            // only when it differs from its side of the house
 interface RoomWindow { id: string; widthCm: number; heightCm: number; fromLeftCm: number; sillCm: number;  // seen from inside
                       glass: "single" | "double_old" | "double" | "triple"; shade: "none" | "inside" | "outside" }
 interface Door      { id: string; kind: "inside" | "front" | "front_old" | "garage" | "garage_insulated";
@@ -173,6 +187,7 @@ interface Appliance { id: string; name: string; type: ApplianceType; powerW: num
                       use?: { times: number; minutes: number };        // instead of the schedule
                       thermostat?: boolean; acMode?: "cool" | "heat";  // heating / cooling only
                       source?: HeatSourceKind | "solar";               // absent = electricity of the house
+                      bulbs?: number;                                  // lamps: how many share powerW
                       heatShare?: number;                              // own objects: share that warms the room
                       place?: { x: number; y: number; turnDeg: number };
                       pool?: Pool; fire?: Fire }                       // pool / wood stove only
@@ -271,6 +286,12 @@ C · dT/dt = Σ G · (T_other − T) + heating
   sunlight scaled by the hours of sunshine, through the windows (70 % of a window is glass) and
   as heat on walls and roof. Curtains inside let 60 % of it in, shutters outside 15 %. They close
   when the room gets warmer than wanted or it is hot outside.
+- **Trees and houses around** take direct sun from walls and windows; the light from the sky stays. With
+  leaves 20 % comes through (birch 35 %), without leaves in winter 60 % (70 %), in spring and autumn the
+  middle of both; evergreen trees 20 % all year, buildings 0 %. A single tree has a crown like an egg; for
+  every minute the app looks from 9 points of each window to the sun. A storey counts 2.8 m, so a low tree
+  does not shade the rooms above. A whole side is in shadow all day, or in the morning / afternoon while
+  the sun is below 45°.
 - **Smart heating control**: while nobody is in a room (from its people and times) the wanted
   temperature is lower; heating starts 2 hours early. All heaters except fires stop in time.
 - **Season**: a season without a plan uses the house exactly as its rooms say. With a plan, heaters,
@@ -300,8 +321,8 @@ C · dT/dt = Σ G · (T_other − T) + heating
   estimate is not distorted by a starting temperature.
 
 Simplifications: the app has no floor plan, so inside walls are shared among all rooms of a floor,
-and doors between rooms matter only when the user says which room is behind them. Shadow of trees and other
-houses counts for solar panels only, not for windows, and the small electricity a gas boiler needs is not included. Objects the user has not moved
+and doors between rooms matter only when the user says which room is behind them. Solar panels count trees always
+with leaves, because even a shadow of branches stops much of their power. The small electricity a gas boiler needs is not included. Objects the user has not moved
 stand where the app found space.
 
 ## Admin panel

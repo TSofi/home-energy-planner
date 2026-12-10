@@ -78,7 +78,7 @@ export const CATALOG: readonly CatalogItem[] = [
   item(BATHROOM, "dryer", "Tumble dryer", 900, "wall", [0.6, 0.6, 0.85], times(1, 90)),
   item(BATHROOM, "hair_dryer", "Hair dryer", 1800, "counter", [0.2, 0.1, 0.2], times(1, 6)),
 
-  item(ELECTRONICS, "lighting", "Lights", 30, "ceiling", [0.35, 0.35, 0.15], { schedule: [{ start: "18:00", end: "23:00" }] }),
+  item(ELECTRONICS, "lighting", "Lights", 10, "ceiling", [0.35, 0.35, 0.15], { schedule: [{ start: "18:00", end: "23:00" }] }),
   item(ELECTRONICS, "tv", "TV", 100, "wall", [1.2, 0.08, 0.7], { standbyW: 0.5, schedule: [{ start: "19:00", end: "23:00" }], lift: 0.9 }),
   item(ELECTRONICS, "computer", "Computer", 150, "counter", [0.55, 0.25, 0.45], { standbyW: 2, schedule: [{ start: "17:00", end: "20:00" }] }),
   item(ELECTRONICS, "console", "Game console", 180, "counter", [0.35, 0.25, 0.1], { standbyW: 1, schedule: [{ start: "19:00", end: "21:00" }] }),

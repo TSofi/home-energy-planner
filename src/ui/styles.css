@@ -968,7 +968,6 @@ h3 {
   align-self: flex-end;
 }
 
-.sell,
 .fire-fields {
   display: flex;
   flex-direction: column;
@@ -1413,13 +1412,13 @@ h3 {
   touch-action: none;
 }
 
-.scene-lamp .beam-edge {
+.scene-beam .beam-edge {
   stroke: #6b4f33;
   stroke-width: 9;
   stroke-linecap: round;
 }
 
-.scene-lamp .beam {
+.scene-beam .beam {
   stroke: #b48a5e;
   stroke-width: 6;
   stroke-linecap: round;
@@ -2172,4 +2171,307 @@ details summary {
     font-size: 0.75rem;
     color: var(--text-2);
   }
+}
+
+/* ---- Shadow, roofs, prices and lamps ---------------------------------- */
+
+.shadow-row {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+}
+
+.house-plan {
+  display: grid;
+  grid-template-areas: ". top ." "left house right" ". bottom .";
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  justify-items: center;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.75rem 0 1rem;
+}
+
+.plan-side,
+.plan-side .field,
+.plan-side select {
+  max-width: 100%;
+}
+
+.plan-side.side-0,
+.plan-side.side-2 {
+  max-width: 18rem;
+}
+
+.plan-side.side-0 { grid-area: top; }
+.plan-side.side-1 { grid-area: right; }
+.plan-side.side-2 { grid-area: bottom; }
+.plan-side.side-3 { grid-area: left; }
+
+.plan-house {
+  grid-area: house;
+  width: 9rem;
+}
+
+
+.plan-house .plan-building {
+  fill: #a9a399;
+}
+
+.plan-house rect {
+  fill: var(--surface-2);
+  stroke: var(--text-2);
+  stroke-width: 1.5;
+}
+
+.plan-house text {
+  fill: var(--text);
+  font-size: 13px;
+}
+
+.plan-tree {
+  fill: #5f9a57;
+  opacity: 0.85;
+}
+
+.roof-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.roof-choice legend {
+  padding: 0 0 0.5rem;
+  color: var(--text-2);
+  font-size: 0.9rem;
+}
+
+.roof-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: 7.5rem;
+  padding: 0.6rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-align: center;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.roof-card svg {
+  width: 5.6rem;
+}
+
+.roof-card:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.house-wall { fill: #e9e2d3; stroke: #6b665c; }
+.house-wall.dark { fill: #d3cab7; }
+.house-roof { fill: #b5573c; stroke: #6b3526; stroke-linejoin: round; }
+.house-roof.dark { fill: #964630; }
+.house-roof.empty { fill: none; stroke: #6b665c; stroke-dasharray: 3 3; }
+
+.price-table {
+  max-width: 46rem;
+}
+
+.price {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.sell-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+  margin-top: 1rem;
+}
+
+.bulb-fields {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+
+.bulb-fields input[type="number"] {
+  width: 4.2rem;
+}
+
+.bulb-fields .times {
+  white-space: nowrap;
+  padding-bottom: 0.4rem;
+  color: var(--text-2);
+}
+
+.scene-tree {
+  cursor: move;
+  touch-action: none;
+}
+
+.scene-tree .trunk,
+.scene-tree .branch {
+  stroke: #7a5a3c;
+  stroke-linecap: round;
+}
+
+.scene-tree.light .trunk,
+.scene-tree.light .branch {
+  stroke: #b9b4a6;
+}
+
+.scene-tree .crown {
+  fill: color-mix(in srgb, #5f9a57 calc(40% + 0.6 * var(--daylight)), #1d2b22);
+}
+
+.scene-tree .leaves {
+  fill: color-mix(in srgb, #74b06a calc(40% + 0.6 * var(--daylight)), #1d2b22);
+}
+
+.scene-tree.light .crown {
+  fill: color-mix(in srgb, #93bd6a calc(40% + 0.6 * var(--daylight)), #1d2b22);
+  fill-opacity: 0.85;
+}
+
+.scene-tree.light .leaves {
+  fill: color-mix(in srgb, #acd083 calc(40% + 0.6 * var(--daylight)), #1d2b22);
+}
+
+.scene-tree.evergreen .crown {
+  fill: color-mix(in srgb, #2f6b4a calc(40% + 0.6 * var(--daylight)), #14201a);
+}
+
+.scene-tree.bare .crown {
+  fill-opacity: 0;
+}
+
+/* In front of the room a tree is only hinted at, so that it hides nothing and catches no clicks. */
+.scene-tree.before .crown,
+.scene-tree.before .leaves {
+  fill-opacity: 0.14;
+  pointer-events: none;
+}
+
+.scene-tree.before .crown {
+  stroke: #3f7a45;
+  stroke-dasharray: 6 5;
+}
+
+.scene-tree.before .trunk,
+.scene-tree.before .branch {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.scene-tree.selected .crown {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+.tree-grip circle {
+  fill: #3f7a45;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+}
+
+.tree-grip path {
+  stroke: #ffffff;
+  stroke-width: 2;
+  fill: none;
+}
+
+.tree-shadow {
+  fill: #16301c;
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.side-shadow {
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+.side-shadow line {
+  stroke: #7a5a3c;
+  stroke-width: 5;
+}
+
+.side-shadow ellipse {
+  fill: #5f9a57;
+}
+
+.side-shadow.light ellipse {
+  fill: #93bd6a;
+}
+
+.side-shadow.evergreen polygon {
+  fill: #2f6b4a;
+}
+
+.side-shadow.building polygon {
+  fill: #a9a399;
+  stroke: #6b665c;
+}
+
+.scene-window .in-shadow {
+  fill: #1f3a28;
+  pointer-events: none;
+}
+
+.scene-lamp .grip {
+  fill: transparent;
+}
+
+.scene-beam {
+  pointer-events: none;
+}
+
+.tree-rooms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.roof-direction {
+  margin-top: 0.75rem;
+}
+
+.roof-direction + .season-choice {
+  margin-top: 0.75rem;
+}
+
+.plan-tree.evergreen {
+  fill: #2f6b4a;
+}
+
+.plan-tree.light {
+  fill: #93bd6a;
+}
+
+.solar-balance {
+  margin-top: 1.25rem;
+}
+
+.solar-balance h3 {
+  margin-bottom: 0.4rem;
+}
+
+.turn-house {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.tree-status {
+  margin: 0.5rem 0 0;
 }

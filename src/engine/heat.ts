@@ -2,7 +2,7 @@ import { ADULT_HEAT_W, CHILD_HEAT_W, hasThermostat, heatPerWatt, isClimateApplia
 import { energyPerWatt, hasElectricity, missesFuel, solarOnly, sourceOf } from "./fuels";
 import { boxAreaM2, roomArea, roomVolume } from "./geometry";
 import { poolCapacity, poolFlows } from "./pool";
-import { shadeClosed, solarPower, sunOnRoom, type RoomSun, type SunMinute } from "./sun";
+import { shadeClosed, solarPower, sunOnRoom, surroundingsOf, type RoomSun, type SunMinute } from "./sun";
 import {
   HEATED_FLOOR_TO_ROOM_U,
   LOSS_PARTS,
@@ -17,7 +17,7 @@ import {
 } from "./thermalNetwork";
 import { MINUTES_PER_DAY, scheduleMask } from "./time";
 import { SUMMER_LOW_C } from "./season";
-import type { Appliance, DayResult, House, Pool, Room, RoomGains, SeasonPlan } from "./types";
+import type { Appliance, DayResult, House, Pool, Room, RoomGains, Season, SeasonPlan } from "./types";
 import { operation } from "./usage";
 
 /**
@@ -69,6 +69,8 @@ export type PlaceEffects = ReadonlyMap<string, PlaceEffect>;
 export interface HouseDayOptions {
   /** Sunlight for the solar panels and the pool. */
   light?: SunMinute[];
+  /** Time of year of `light`: trees around the house have leaves or not. */
+  sunSeason?: Season;
   /** Whether the sun warms the rooms too. */
   sunInRooms?: boolean;
   people?: boolean;
@@ -517,7 +519,7 @@ function emptyPlan(room: Room, house: House, net: ThermalNetwork, options: House
   const floor = net.floorNode.get(room.id);
   const sun =
     options.sunInRooms && options.light
-      ? sunOnRoom(room, house.topFaces, options.light, net.solidLoss.get(room.id)!, net.flatRoofLoss.get(room.id)!)
+      ? sunOnRoom(room, surroundingsOf(house, room.id, options.sunSeason ?? "summer"), options.light, net.solidLoss.get(room.id)!, net.flatRoofLoss.get(room.id)!)
       : undefined;
   const limits = wantedLimits(room, house, options.season);
   return {

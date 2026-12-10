@@ -193,6 +193,30 @@ function v6ToV7(project: Obj): Obj {
   return { ...next, house: { ...house, electricity: { ...electricity, solar: { ...rest, groups: [group] } } } };
 }
 
+/** Version 8 added the shadow of trees on the walls. Old houses have none. */
+const v7ToV8 = (project: Obj): Obj => ({
+  ...project,
+  schemaVersion: 8,
+  house: isObject(project.house) ? { shadow: { sides: ["none", "none", "none", "none"], bareInWinter: true }, ...project.house } : project.house,
+});
+
+/** Version 9 says what makes the shadow, and has single trees outside a room. The results stay the same. */
+function v8ToV9(project: Obj): Obj {
+  const house = project.house;
+  if (!isObject(house)) return { ...project, schemaVersion: 9 };
+  const shadow = isObject(house.shadow) ? house.shadow : {};
+  const by = shadow.bareInWinter === false ? "evergreen" : "leafy";
+  const wall = (w: Obj): Obj => (w.shadow === undefined ? w : { ...w, shadow: { when: w.shadow, by } });
+  return {
+    ...project,
+    schemaVersion: 9,
+    house: {
+      ...mapRooms(house, (room) => ({ trees: [], ...room, walls: mapList(room.walls, wall) })),
+      shadow: Array.isArray(shadow.sides) ? shadow.sides.map((when: unknown) => ({ when, by })) : house.shadow,
+    },
+  };
+}
+
 /** One step per old version. A new version adds one line here. */
 const STEPS: Record<number, (project: Obj) => Obj> = {
   1: v1ToV2,
@@ -201,6 +225,8 @@ const STEPS: Record<number, (project: Obj) => Obj> = {
   4: v4ToV5,
   5: v5ToV6,
   6: v6ToV7,
+  7: v7ToV8,
+  8: v8ToV9,
 };
 
 /**

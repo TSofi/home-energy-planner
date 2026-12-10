@@ -10,6 +10,8 @@ import {
   PANEL_PLACES,
   SEASONS,
   SHADOWS,
+  SHADOW_MAKERS,
+  TREE_KINDS,
   SHADE_TYPES,
   timeRangeProblem,
   isValidTime,
@@ -42,6 +44,9 @@ export const FIRE_WOOD_RANGE = { min: 0, max: 500 };
 export const COOL_RANGE = { min: 18, max: 32 };
 export const SETBACK_RANGE = { min: 0, max: 10 };
 export const TIMES_RANGE = { min: 0, max: 100 };
+export const TREE_HEIGHT_RANGE = { min: 1, max: 40 };
+export const TREE_WIDTH_RANGE = { min: 0.5, max: 25 };
+export const BULBS_RANGE = { min: 1, max: 200 };
 export const PEOPLE_RANGE = { min: 0, max: 50 };
 export const EFFICIENCY_RANGE = { min: 0.1, max: 8 };
 
@@ -153,6 +158,14 @@ export function validateProject(data: unknown): ValidationResult {
     };
 
     oneOf(house, "topFaces", "house", COMPASS);
+    const wallShadow = (shadow: unknown, path: string) => {
+      if (!isObject(shadow)) return fail(path, "must be an object");
+      oneOf(shadow, "when", path, SHADOWS);
+      oneOf(shadow, "by", path, SHADOW_MAKERS);
+    };
+    const sides = list(house, "shadow", "house");
+    if (sides.length !== 4) fail("house.shadow", "must have 4 entries");
+    sides.forEach((s, i) => wallShadow(s, `house.shadow[${i}]`));
     const electricity = house.electricity;
     if (!isObject(electricity)) fail("house.electricity", "is missing");
     else {
@@ -203,6 +216,7 @@ export function validateProject(data: unknown): ValidationResult {
       schedule(a, ap);
       if (a.thermostat !== undefined) bool(a, "thermostat", ap);
       if (a.acMode !== undefined) oneOf(a, "acMode", ap, ["cool", "heat"]);
+      if (a.bulbs !== undefined) number(a, "bulbs", ap, { ...BULBS_RANGE, integer: true });
       if (a.heatShare !== undefined) number(a, "heatShare", ap, { min: 0, max: 1 });
       if (a.source !== undefined) {
         if (!sourcesFor(a.type as ApplianceType).includes(a.source as ApplianceSource)) fail(`${ap}.source`, "does not fit this appliance");
@@ -269,6 +283,15 @@ export function validateProject(data: unknown): ValidationResult {
             number(shape, "cutWidthM", `${rp}.shape`, { above: 0 });
           }
         }
+        list(room, "trees", rp).forEach((tree, t) => {
+          const tp = `${rp}.trees[${t}]`;
+          if (!isObject(tree)) return fail(tp, "must be an object");
+          uniqueId(tree, tp);
+          oneOf(tree, "kind", tp, TREE_KINDS);
+          for (const key of ["x", "y"]) number(tree, key, tp);
+          number(tree, "heightM", tp, TREE_HEIGHT_RANGE);
+          number(tree, "widthM", tp, TREE_WIDTH_RANGE);
+        });
         const walls = list(room, "walls", rp);
         if (Array.isArray(room.walls) && isObject(shape) && walls.length !== surfaceCount(room as unknown as Room)) {
           fail(`${rp}.walls`, `must have ${surfaceCount(room as unknown as Room)} entries for this shape`);
@@ -277,6 +300,7 @@ export function validateProject(data: unknown): ValidationResult {
           const wp = `${rp}.walls[${w}]`;
           if (!isObject(wall)) return fail(wp, "must be an object");
           bool(wall, "outside", wp);
+          if (wall.shadow !== undefined) wallShadow(wall.shadow, `${wp}.shadow`);
           list(wall, "windows", wp).forEach((window, n) => {
             const np = `${wp}.windows[${n}]`;
             if (!isObject(window)) return fail(np, "must be an object");

@@ -1,4 +1,4 @@
-import { FUEL_UNITS, type Climate, type Door, type DoorKind, type HeatSource, type HeatSourceKind, type Fire, type ModelOptions, type PanelGroup, type People, type Pool, type RoomWindow, type SolarPanels } from "../engine";
+import { FUEL_UNITS, type Climate, type Door, type DoorKind, type HeatSource, type HeatSourceKind, type House, type Fire, type ModelOptions, type PanelGroup, type People, type Pool, type RoomWindow, type SolarPanels } from "../engine";
 import { newId } from "./ids";
 
 /** Starting values where the user has not entered anything yet. */
@@ -11,6 +11,8 @@ export const DEFAULT_CLIMATE: Climate = {
   season: "winter",
   groundC: 10,
 };
+
+export const noShadow = (): House["shadow"] => [0, 1, 2, 3].map(() => ({ when: "none", by: "leafy" })) as House["shadow"];
 
 /** How long it stays at the warmest temperature of the day: short in winter, long in summer, longest in a heatwave. */
 export function usualWarmTimes({ season, warmestC }: Pick<Climate, "season" | "warmestC">): Pick<Climate, "warmFrom" | "warmTo"> {

@@ -1,18 +1,18 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import {
-  FUEL_UNITS,
   HEAT_SOURCE_KINDS,
   hasElectricity,
   needsElectricity,
   sourcesFor,
   type ApplianceSource,
+  type Compass,
   type HeatSource,
   type HeatSourceKind,
   type Project,
   type SolarPanels,
 } from "../../engine";
 import { SOURCE_LABELS } from "../../domain/catalog";
-import { DEFAULT_SELL_PRICE, SMART_SETBACK_C } from "../../domain/advice";
+import { SMART_SETBACK_C } from "../../domain/advice";
 import { newSolarPanels } from "../../domain/defaults";
 import { allRooms, roomsWithoutHeating } from "../../domain/heating";
 import { placeShare } from "../../domain/solarPlaces";
@@ -29,10 +29,14 @@ interface Props {
   dispatch: (action: ProjectAction) => void;
 }
 
+interface CardProps extends Props {
+  onPrices: () => void;
+}
+
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
-/** Step 1 of the house: which energy there is, with prices. What uses it is chosen in the rooms. */
-export function EnergyCard({ project, dispatch }: Props) {
+/** Step 1 of the house: which energy there is. What uses it is chosen in the rooms, prices in the Tariff tab. */
+export function EnergyCard({ project, dispatch, onPrices }: CardProps) {
   const { house } = project;
   const { electricity, heatSources } = house;
   const appliances = [...allRooms(project).flatMap((r) => r.appliances), ...house.garden];
@@ -44,6 +48,8 @@ export function EnergyCard({ project, dispatch }: Props) {
     const question = `${count(n, "object")} in your house use it: ${SOURCE_LABELS[kind].toLowerCase()}. Remove it? Radiators will run on electricity then, stoves will stay cold.`;
     if (n === 0 || window.confirm(question)) dispatch({ type: "removeHeatSource", kind });
   };
+  /** Somebody has just ticked "Solar panels": ask at once where they are. */
+  const [askPlaces, setAskPlaces] = useState(false);
   const setElectricity = (patch: Partial<typeof electricity>) => {
     const next = { ...electricity, ...patch };
     const n = appliances.filter((a) => needsElectricity(a, heatSources)).length;
@@ -58,7 +64,11 @@ export function EnergyCard({ project, dispatch }: Props) {
       <h2>
         Where does your energy come from? <InfoTip term="heatSource" />
       </h2>
-      <p className="muted small">Tick everything you have. Then add radiators, stoves and other objects to your rooms, and choose for each what it runs on.</p>
+      <p className="muted small">Tick everything you have. Then add radiators, stoves and other objects to your rooms, and choose for each what it runs on.{" "}
+        <button type="button" className="link-button" onClick={onPrices}>
+          All prices are in the Tariff tab
+        </button>
+      </p>
       <div className="source-choice">
         <label className="check">
           <input type="checkbox" checked={electricity.grid} onChange={(e) => setElectricity({ grid: e.target.checked })} />
@@ -68,7 +78,10 @@ export function EnergyCard({ project, dispatch }: Props) {
           <input
             type="checkbox"
             checked={electricity.solar !== null}
-            onChange={(e) => setElectricity({ solar: e.target.checked ? newSolarPanels() : null })}
+            onChange={(e) => {
+              setAskPlaces(e.target.checked);
+              setElectricity({ solar: e.target.checked ? { ...newSolarPanels(), groups: [] } : null });
+            }}
           />
           Solar panels
         </label>
@@ -82,7 +95,7 @@ export function EnergyCard({ project, dispatch }: Props) {
       {!hasElectricity(house) && <p className="no-electricity">No electricity: lamps, fridge and other electric objects do not work. Stoves and gas heaters do.</p>}
 
       {electricity.solar && (
-        <SolarRow project={project} solar={electricity.solar} grid={electricity.grid} onChange={(solar) => dispatch({ type: "setElectricity", patch: { solar } })} />
+        <SolarRow project={project} solar={electricity.solar} grid={electricity.grid} askAtOnce={askPlaces} dispatch={dispatch} onChange={(solar) => dispatch({ type: "setElectricity", patch: { solar } })} />
       )}
       {heatSources.map((source) => (
         <SourceRow key={source.kind} source={source} used={usedBy(source.kind)} dispatch={dispatch} />
@@ -123,12 +136,18 @@ interface SolarProps {
   project: Project;
   solar: SolarPanels;
   grid: boolean;
+  askAtOnce: boolean;
+  dispatch: Props["dispatch"];
   onChange: (solar: SolarPanels) => void;
 }
 
-function SolarRow({ project, solar, grid, onChange }: SolarProps) {
+function SolarRow({ project, solar, grid, askAtOnce, dispatch, onChange }: SolarProps) {
   const used = solar.groups.filter((g) => g.peakKW > 0);
-  const [asking, setAsking] = useState(false);
+  const savePlaces = (groups: SolarPanels["groups"], topFaces: Compass) => {
+    onChange({ ...solar, groups });
+    if (topFaces !== project.house.topFaces) dispatch({ type: "setTopFaces", topFaces });
+  };
+  const [asking, setAsking] = useState(askAtOnce);
   return (
     <div className="source-row">
       <strong>Solar panels</strong>
@@ -146,26 +165,8 @@ function SolarRow({ project, solar, grid, onChange }: SolarProps) {
           {solar.groups.every((g) => g.areaM2 === null) ? "Find the best places" : "Change places"}
         </button>
       </div>
-      {asking && <SolarQuestions house={project.house} solar={solar} onSave={(groups) => onChange({ ...solar, groups })} onClose={() => setAsking(false)} />}
+      {asking && <SolarQuestions house={project.house} solar={solar} onSave={savePlaces} onClose={() => setAsking(false)} />}
       <NumberField label="Battery" info="battery" unit="kWh" value={solar.batteryKWh} {...BATTERY_RANGE} onChange={(batteryKWh) => onChange({ ...solar, batteryKWh })} />
-      {grid && (
-        <span className="sell">
-          <span className="label-row">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={solar.sellPrice !== null}
-                onChange={(e) => onChange({ ...solar, sellPrice: e.target.checked ? DEFAULT_SELL_PRICE : null })}
-              />
-              Sell what is left over
-            </label>
-            <InfoTip term="sellSolar" />
-          </span>
-          {solar.sellPrice !== null && (
-            <NumberField label="Price for sold power" hideLabel unit="EUR per kWh" value={solar.sellPrice} min={0} step={0.01} onChange={(sellPrice) => onChange({ ...solar, sellPrice })} />
-          )}
-        </span>
-      )}
       <span className="muted small">
         {grid
           ? "The whole house uses the solar power first and buys the rest. To heat one room with solar power only, choose “Solar panels only” at its radiator."
@@ -176,16 +177,8 @@ function SolarRow({ project, solar, grid, onChange }: SolarProps) {
 }
 
 function SourceRow({ source, used, dispatch }: { source: HeatSource; used: number; dispatch: Props["dispatch"] }) {
-  const unitId = useId();
-  const units = FUEL_UNITS[source.kind];
   const update = (patch: Partial<Omit<HeatSource, "kind">>) => dispatch({ type: "updateHeatSource", kind: source.kind, patch });
   const forStoves = source.kind === "wood" || source.kind === "bottled_gas";
-
-  /** Changing the unit converts the price, so the cost stays the same. */
-  const changeUnit = (unit: string) => {
-    const factor = units.find((u) => u.unit === unit)!.kWh / units.find((u) => u.unit === source.unit)!.kWh;
-    update({ unit, pricePerUnit: Number((source.pricePerUnit * factor).toPrecision(6)) });
-  };
 
   return (
     <div className="source-row">
@@ -202,27 +195,16 @@ function SourceRow({ source, used, dispatch }: { source: HeatSource; used: numbe
           onChange={(efficiency) => update({ efficiency })}
         />
       ) : (
-        <>
-          <NumberField label="Price" unit="EUR per" value={source.pricePerUnit} min={0} step={0.01} onChange={(pricePerUnit) => update({ pricePerUnit })} />
-          <span className="field">
-            <label htmlFor={unitId}>Unit</label>
-            <select id={unitId} value={source.unit} onChange={(e) => changeUnit(e.target.value)}>
-              {units.map((u) => (
-                <option key={u.unit}>{u.unit}</option>
-              ))}
-            </select>
-          </span>
-          <NumberField
-            label="Efficiency"
-            info="efficiency"
-            unit="%"
-            decimals={1}
-            value={source.efficiency * 100}
-            min={EFFICIENCY_RANGE.min * 100}
-            max={110}
-            onChange={(percent) => update({ efficiency: percent / 100 })}
-          />
-        </>
+        <NumberField
+          label="Efficiency"
+          info="efficiency"
+          unit="%"
+          decimals={1}
+          value={source.efficiency * 100}
+          min={EFFICIENCY_RANGE.min * 100}
+          max={110}
+          onChange={(percent) => update({ efficiency: percent / 100 })}
+        />
       )}
       {used > 0 ? (
         <span className="muted small">Used by {count(used, "object")} in your house.</span>

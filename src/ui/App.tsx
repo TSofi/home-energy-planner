@@ -165,6 +165,10 @@ export function App({ repository }: { repository: HouseRepository }) {
             project={project}
             dispatch={dispatch}
             onSeason={setSeasonQuestion}
+            onPrices={() => {
+              setTab("tariff");
+              window.scrollTo(0, 0);
+            }}
             onOpenRoom={(id) => {
               setRoomId(id);
               setTab("room");
@@ -173,7 +177,7 @@ export function App({ repository }: { repository: HouseRepository }) {
           />
         )}
         {tab === "room" && <RoomPage project={project} dispatch={dispatch} simulation={simulation} pending={pending} roomId={roomId} onRoom={setRoomId} />}
-        {tab === "tariff" && <TariffPage project={project} dispatch={dispatch} />}
+        {tab === "tariff" && <TariffPage project={project} simulation={simulation} dispatch={dispatch} />}
         {tab === "results" &&
           (simulation ? (
             <ResultsPage simulation={simulation} pending={pending} dispatch={dispatch} onTry={tryChange} onSeason={showSeason} />
