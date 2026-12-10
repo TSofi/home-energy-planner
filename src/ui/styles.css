@@ -1162,6 +1162,134 @@ h3 {
   margin: 0;
 }
 
+.season-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.season-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--text-2);
+}
+
+.tab[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.season-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  border: 0;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.season-choices legend {
+  padding: 0.5rem 0;
+  color: var(--text-2);
+  font-size: 0.9rem;
+}
+
+.season-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.season-choice .small {
+  display: block;
+}
+
+.season-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--warning);
+  border-radius: 8px;
+}
+
+.season-hint .button {
+  align-self: center;
+}
+
+.object-dialog .dialog-actions {
+  margin-top: 1.25rem;
+}
+
+.object-dialog h3 {
+  margin: 1rem 0 0.5rem;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin: 0 0 1rem;
+  padding: 0 0 0 1.2rem;
+  color: var(--text-2);
+}
+
+.steps li {
+  padding-right: 0.5rem;
+}
+
+.steps [aria-current] {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.solar-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem 1rem;
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.solar-place legend {
+  font-weight: 650;
+  padding: 0 0.3rem;
+}
+
+.solar-place input[type="number"],
+.finder input[type="number"] {
+  width: 5rem;
+}
+
+.panel-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+}
+
+.panel-list .button {
+  align-self: flex-start;
+}
+
+.scene-window .sash {
+  fill: #cfe6f5;
+  fill-opacity: 0.55;
+  stroke: #ffffff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
 /* ---- Room view ------------------------------------------------------- */
 
 .room-layout {

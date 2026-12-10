@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Advice } from "../../domain/advice";
+import type { SeasonResult } from "../../domain/seasonCompare";
 import type { DayResult, Project } from "../../engine";
 import type { Reply, Request } from "./protocol";
 
@@ -70,4 +71,19 @@ export function useAdvice(simulation: Simulation): AdviceState | null {
     return () => worker.terminate();
   }, [simulation]);
   return state?.of === simulation ? state : null;
+}
+
+/** The house in all seasons, calculated in a worker of its own. */
+export function useSeasons(simulation: Simulation): SeasonResult[] | null {
+  const [state, setState] = useState<{ of: Simulation; seasons: SeasonResult[] } | null>(null);
+  useEffect(() => {
+    const worker = startWorker();
+    worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+      if (data.job === "seasons") setState({ of: simulation, seasons: data.seasons });
+    };
+    const request: Request = { id: 1, job: "seasons", project: simulation.project };
+    worker.postMessage(request);
+    return () => worker.terminate();
+  }, [simulation]);
+  return state?.of === simulation ? state.seasons : null;
 }

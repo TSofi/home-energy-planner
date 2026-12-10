@@ -1,6 +1,5 @@
 import { useId, useState } from "react";
 import {
-  COMPASS,
   FUEL_UNITS,
   HEAT_SOURCE_KINDS,
   hasElectricity,
@@ -16,13 +15,14 @@ import { SOURCE_LABELS } from "../../domain/catalog";
 import { DEFAULT_SELL_PRICE, SMART_SETBACK_C } from "../../domain/advice";
 import { newSolarPanels } from "../../domain/defaults";
 import { allRooms, roomsWithoutHeating } from "../../domain/heating";
-import { BATTERY_RANGE, EFFICIENCY_RANGE, SETBACK_RANGE, SOLAR_RANGE } from "../../domain/validate";
+import { placeShare } from "../../domain/solarPlaces";
+import { BATTERY_RANGE, EFFICIENCY_RANGE, SETBACK_RANGE } from "../../domain/validate";
 import { COMPASS_LABELS } from "../glossary";
 import type { ProjectAction } from "../state/projectReducer";
 import { NumberField } from "./fields";
 import { InfoTip } from "./InfoTip";
 import { Select } from "./Select";
-import { SolarPlaceFinder } from "./SolarPlaceFinder";
+import { SolarQuestions } from "./SolarQuestions";
 
 interface Props {
   project: Project;
@@ -127,12 +127,26 @@ interface SolarProps {
 }
 
 function SolarRow({ project, solar, grid, onChange }: SolarProps) {
+  const used = solar.groups.filter((g) => g.peakKW > 0);
+  const [asking, setAsking] = useState(false);
   return (
     <div className="source-row">
       <strong>Solar panels</strong>
-      <NumberField label="Power of all panels" info="solarPower" unit="kW" value={solar.peakKW} {...SOLAR_RANGE} step={0.5} onChange={(peakKW) => onChange({ ...solar, peakKW })} />
-      <Select label="They face" value={solar.faces} options={COMPASS} labels={COMPASS_LABELS} onChange={(faces) => onChange({ ...solar, faces })} />
-      <NumberField label="Slope" info="solarSlope" unit="°" value={solar.tiltDeg} min={0} max={90} onChange={(tiltDeg) => onChange({ ...solar, tiltDeg })} />
+      <div className="panel-list">
+        {used.length === 0 && <span className="warning">No panels yet</span>}
+        {used.map((g) => (
+          <span key={g.id}>
+            <b>{g.peakKW} kW</b> {g.name}{" "}
+            <span className="muted small">
+              ({COMPASS_LABELS[g.faces].toLowerCase()}, {g.tiltDeg}°{g.shadow !== "none" && ", some shadow"}; {Math.round(placeShare(g) * 100)}%)
+            </span>
+          </span>
+        ))}
+        <button type="button" className="button secondary" onClick={() => setAsking(true)}>
+          {solar.groups.every((g) => g.areaM2 === null) ? "Find the best places" : "Change places"}
+        </button>
+      </div>
+      {asking && <SolarQuestions house={project.house} solar={solar} onSave={(groups) => onChange({ ...solar, groups })} onClose={() => setAsking(false)} />}
       <NumberField label="Battery" info="battery" unit="kWh" value={solar.batteryKWh} {...BATTERY_RANGE} onChange={(batteryKWh) => onChange({ ...solar, batteryKWh })} />
       {grid && (
         <span className="sell">
@@ -157,7 +171,6 @@ function SolarRow({ project, solar, grid, onChange }: SolarProps) {
           ? "The whole house uses the solar power first and buys the rest. To heat one room with solar power only, choose “Solar panels only” at its radiator."
           : "The house has only this electricity. At night it needs a battery."}
       </span>
-      <SolarPlaceFinder house={project.house} climate={project.climate} solar={solar} onChange={onChange} />
     </div>
   );
 }

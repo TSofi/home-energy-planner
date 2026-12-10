@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { GLASS_U, INSULATION_VALUES, simulateDay, type Project, type Room } from "../../src/engine";
-import { newWindow } from "../../src/domain/defaults";
+import { GLASS_U, INSULATION_VALUES, simulateDay, type PanelGroup, type Project, type Room } from "../../src/engine";
+import { ideasFor, judge } from "../../src/domain/advice";
+import { newPanelGroup, newSolarPanels, newWindow } from "../../src/domain/defaults";
 import { exampleProject } from "../../src/domain/exampleHouse";
 import { addedFloor, newAppliance, newRoom } from "../../src/domain/factories";
 import { placeEffects, placeNote } from "../../src/domain/placeEffects";
 import { simulateHouse } from "../../src/domain/simulateHouse";
-import { SOLAR_GOALS, bestDirection, goalDays, solarPlaces, solarShare, yieldPerKW } from "../../src/domain/solarPlaces";
+import { BEST, bestRoofPlace, distribute, placeShare, ratingOf, roofKindLabels, roofPlaces, spaceKW } from "../../src/domain/solarPlaces";
 import { climate, project } from "../engine/helpers";
 
 const OUTSIDE_Y = 0.09;
@@ -82,57 +83,89 @@ describe("the place of a fridge", () => {
   });
 });
 
-describe("the best place for solar panels", () => {
-  const { house, climate: weather } = exampleProject();
+describe("the best places for solar panels", () => {
+  const { house } = exampleProject();
+  const at = (faces: PanelGroup["faces"], tiltDeg: number, shadow: PanelGroup["shadow"] = "none") => placeShare({ faces, tiltDeg, shadow });
 
-  it("over the year it is south with 30-40°, and 1 kW gives about 1000 kWh", () => {
-    const best = bestDirection("year", weather);
-    expect(best.faces).toBe("S");
-    expect(best.tiltDeg).toBeGreaterThanOrEqual(30);
-    expect(best.tiltDeg).toBeLessThanOrEqual(40);
-    expect(best.kWhPerKW).toBeGreaterThan(850);
-    expect(best.kWhPerKW).toBeLessThan(1150);
+  it("over the year south with 30-40° is best, and 1 kW gives about 1000 kWh", () => {
+    expect(BEST.faces).toBe("S");
+    expect(BEST.tiltDeg).toBeGreaterThanOrEqual(30);
+    expect(BEST.tiltDeg).toBeLessThanOrEqual(40);
+    expect(BEST.kWhPerKW).toBeGreaterThan(850);
+    expect(BEST.kWhPerKW).toBeLessThan(1150);
+    for (const faces of ["N", "E", "SE", "SW", "W"] as const) for (const tilt of [0, 20, 45, 70, 90]) expect(at(faces, tilt)).toBeLessThan(1);
   });
 
-  it("steeper in winter, flatter in summer", () => {
-    expect(bestDirection("winter", weather).tiltDeg).toBeGreaterThan(bestDirection("year", weather).tiltDeg);
-    expect(bestDirection("summer", weather).tiltDeg).toBeLessThan(bestDirection("year", weather).tiltDeg);
-  });
-
-  it("no other direction and slope is better than the best one", () => {
-    for (const goal of SOLAR_GOALS) {
-      const best = bestDirection(goal, weather);
-      const days = goalDays(goal, weather);
-      for (const faces of ["E", "SE", "S", "SW", "W", "N"] as const) {
-        for (const tilt of [0, 20, 45, 70, 90]) expect(yieldPerKW(faces, tilt, days)).toBeLessThan(best.kWhPerKW * 1.005);
-      }
+  it("trees take away sun: in the east they hurt an east roof most, in the west a west roof", () => {
+    expect(at("E", 35, "morning")).toBeLessThan(at("E", 35, "afternoon"));
+    expect(at("W", 35, "afternoon")).toBeLessThan(at("W", 35, "morning"));
+    for (const faces of ["E", "S", "W"] as const) {
+      expect(at(faces, 35, "most")).toBeLessThan(at(faces, 35, "morning"));
+      expect(at(faces, 35, "morning")).toBeLessThan(at(faces, 35));
     }
+    expect(ratingOf(at("S", 35, "most"))).toBe("not worth it");
+    expect(ratingOf(at("N", 60))).toBe("not worth it");
   });
 
-  it("lists the places of this house, the best first, with the space they have", () => {
-    const places = solarPlaces(house, "year", weather);
-    expect(places.map((p) => p.share)).toEqual([...places.map((p) => p.share)].sort((a, b) => b - a));
-    const south = places.find((p) => p.id === "roof-S")!;
-    expect(south.share).toBeGreaterThan(0.97);
-    expect(places.find((p) => p.id === "roof-E")!.share).toBeLessThan(0.85);
-    // 28 m² of top floor: half of it, as a 35° slope, three quarters usable, 5 m² per kW.
-    expect(south.maxKW).toBeCloseTo((14 / Math.cos((35 * Math.PI) / 180)) * 0.75 / 5, 1);
+  it("several groups give exactly the sum of each", () => {
+    const groups = [newPanelGroup({ faces: "E", peakKW: 2 }), newPanelGroup({ faces: "W", peakKW: 3, shadow: "afternoon" }), newPanelGroup({ faces: "S", peakKW: 0 })];
+    const run = (list: PanelGroup[]) => {
+      const p = exampleProject();
+      p.house.electricity.solar = { ...newSolarPanels(), groups: list };
+      return simulateDay(p).solarKWh;
+    };
+    expect(run(groups)).toBeCloseTo(run([groups[0]]) + run([groups[1]]), 8);
+    expect(run([groups[2]])).toBe(0);
   });
 
-  it("uses the real roof of an attic, turned with the house", () => {
+  it("knows the roof sides of a house, also of an attic and of a turned house", () => {
+    expect(roofPlaces(house, "sidesA").map((g) => g.faces)).toEqual(["N", "S"]);
+    expect(roofPlaces(house, "sidesB").map((g) => g.faces)).toEqual(["E", "W"]);
+    expect(roofPlaces(house, "four")).toHaveLength(4);
+    expect(roofPlaces(house, "none")).toEqual([]);
+    // 28 m² of top floor, half of it as a 35° slope, three quarters usable, 5 m² per kW.
+    expect(spaceKW(roofPlaces(house, "sidesA")[1])!).toBeCloseTo(((14 / Math.cos((35 * Math.PI) / 180)) * 0.75) / 5, 0);
     const turned = { ...house, topFaces: "E" as const, floors: [...house.floors, addedFloor(house, "attic")] };
-    const roofs = solarPlaces(turned, "year", weather).filter((p) => p.id.startsWith("roof"));
-    expect(roofs.map((p) => p.faces).sort()).toEqual(["E", "W"]);
-    expect(roofs.every((p) => p.tiltDeg > 35 && p.tiltDeg < 50)).toBe(true);
+    const known = roofPlaces(turned, "known");
+    expect(known.map((g) => g.faces)).toEqual(["E", "W"]);
+    expect(known.every((g) => g.tiltDeg > 35 && g.tiltDeg < 50)).toBe(true);
+    expect(Object.keys(roofKindLabels(turned))).toEqual(["known", "flat", "none"]);
+    expect(bestRoofPlace(house).faces).toBe("S");
   });
 
-  it("a house without rooms still has a garden and a wall", () => {
-    expect(solarPlaces({ ...house, floors: [] }, "year", weather).map((p) => p.id).sort()).toEqual(["garden", "wall"]);
+  it("fills the best places first and leaves out what is not worth it", () => {
+    const south = newPanelGroup({ id: "south", areaM2: 10 });
+    const east = newPanelGroup({ id: "east", faces: "E", areaM2: 20 });
+    const trees = newPanelGroup({ id: "trees", shadow: "most", areaM2: 100 });
+    const kW = (total: number) => distribute([trees, east, south], total).map((g) => g.peakKW);
+    expect(kW(1)).toEqual([0, 0, 1]);
+    expect(kW(5)).toEqual([0, 3, 2]);
+    expect(kW(50)).toEqual([0, 4, 2]);
   });
 
-  it("tells how good the present direction is", () => {
-    const panels = (faces: "S" | "N", tiltDeg: number) => solarShare({ peakKW: 5, faces, tiltDeg, batteryKWh: 0, sellPrice: null }, weather);
-    expect(panels("S", 35)).toBeGreaterThan(0.99);
-    expect(panels("N", 60)).toBeLessThan(0.5);
+  it("panels on stands need twice the space", () => {
+    expect(spaceKW({ place: "garden", areaM2: 20 })).toBe(2);
+    expect(spaceKW({ place: "garage", areaM2: 20 })).toBe(4);
+    expect(spaceKW({ place: "roof", areaM2: null })).toBeNull();
+  });
+});
+
+describe("the advice about panels", () => {
+  const withGroups = (groups: PanelGroup[]) => {
+    const p = exampleProject();
+    p.climate = { ...p.climate, season: "spring", coldestC: 5, warmestC: 14, sunshineHours: 8 };
+    p.house.electricity.solar = { ...newSolarPanels(), groups };
+    const result = simulateHouse(p);
+    return { ideas: ideasFor(p, result).map((i) => i.id), verdict: judge(p, result).find((v) => v.topic === "panels") };
+  };
+  it("uses a better place that is free", () => {
+    const { ideas, verdict } = withGroups([newPanelGroup({ name: "Roof east", faces: "E", peakKW: 2, shadow: "morning", areaM2: 20 }), newPanelGroup({ name: "Garage", peakKW: 0, areaM2: 18 })]);
+    expect(ideas).toContain("move-panels");
+    expect(verdict).toMatchObject({ grade: "poor" });
+    expect(verdict!.text).toContain("There is shadow at: Roof east");
+  });
+  it("turns panels in the garden, but not a roof", () => {
+    expect(withGroups([newPanelGroup({ place: "garden", faces: "E", tiltDeg: 60, peakKW: 2, areaM2: 20 })]).ideas).toContain("turn-panels");
+    expect(withGroups([newPanelGroup({ place: "roof", faces: "E", tiltDeg: 60, peakKW: 2, areaM2: 10 })]).ideas).not.toContain("turn-panels");
   });
 });

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { burnsFuelOnly, hasElectricity, isFurniture, sourcesFor, type Appliance, type ApplianceType, type House } from "../../engine";
 import { CATALOG, CATEGORIES, GARDEN_TYPES, type CatalogItem } from "../../domain/catalog";
 import { newAppliance } from "../../domain/factories";
 import { newApplianceFor } from "../state/projectReducer";
+import { Dialog } from "./Dialog";
 import { NumberField, TextField } from "./fields";
 import { HeatShareField, WhenField } from "./ObjectFields";
 
@@ -44,29 +45,13 @@ function worksHere(item: CatalogItem, house: House): boolean {
 }
 
 function AddObjectDialog({ house, roomName, onAdd, onClose }: Props & { onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [own, setOwn] = useState<Appliance | null>(null);
-  useEffect(() => dialog.current?.showModal(), []);
 
   const items = CATALOG.filter((i) => roomName !== null || GARDEN_TYPES.includes(i.type));
   const add = (type: ApplianceType) => onAdd(newApplianceFor(house, type));
 
   return (
-    <dialog
-      ref={dialog}
-      className="object-dialog"
-      aria-label={`Add an object to ${roomName ?? "the garden"}`}
-      onClose={onClose}
-      onClick={(e) => e.target === dialog.current && onClose()}
-    >
-      <div className="dialog-body">
-        <header className="dialog-head">
-          <h2>Add to {roomName ?? "the garden"}</h2>
-          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
-        </header>
-
+    <Dialog title={`Add to ${roomName ?? "the garden"}`} onClose={onClose}>
         {own ? (
           <form
             className="own-object"
@@ -115,7 +100,6 @@ function AddObjectDialog({ house, roomName, onAdd, onClose }: Props & { onClose:
             })}
           </>
         )}
-      </div>
-    </dialog>
+    </Dialog>
   );
 }

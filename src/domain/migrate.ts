@@ -181,6 +181,18 @@ const v5ToV6 = (project: Obj): Obj => ({
   house: isObject(project.house) ? { smartHeating: null, ...project.house } : project.house,
 });
 
+/** Version 7 allows panels in several places, and added a plan for every season. Old houses have none, so nothing changes. */
+function v6ToV7(project: Obj): Obj {
+  const house = project.house;
+  const electricity = isObject(house) ? house.electricity : undefined;
+  const solar = isObject(electricity) ? electricity.solar : undefined;
+  const next = { ...project, schemaVersion: 7, seasons: {} };
+  if (!isObject(house) || !isObject(electricity) || !isObject(solar)) return next;
+  const { peakKW, faces, tiltDeg, ...rest } = solar;
+  const group = { id: "panels-1", place: "roof", name: "Roof", peakKW, faces, tiltDeg, shadow: "none", areaM2: null };
+  return { ...next, house: { ...house, electricity: { ...electricity, solar: { ...rest, groups: [group] } } } };
+}
+
 /** One step per old version. A new version adds one line here. */
 const STEPS: Record<number, (project: Obj) => Obj> = {
   1: v1ToV2,
@@ -188,6 +200,7 @@ const STEPS: Record<number, (project: Obj) => Obj> = {
   3: v3ToV4,
   4: v4ToV5,
   5: v5ToV6,
+  6: v6ToV7,
 };
 
 /**

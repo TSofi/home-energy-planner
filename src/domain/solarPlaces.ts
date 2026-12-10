@@ -2,30 +2,31 @@ import {
   COMPASS,
   boxAreaM2,
   compassDegrees,
+  groupPower,
   hasSlopedRoof,
   onSurface,
   outdoorCurve,
   roomArea,
   roomSurfaces,
-  solarPower,
   sunDay,
   wallCompass,
   type Climate,
   type Compass,
   type House,
+  type PanelGroup,
+  type PanelPlace,
   type SolarPanels,
   type SunMinute,
 } from "../engine";
+import { newPanelGroup } from "./defaults";
+import { COMPASS_LABELS } from "./labels";
 
-/** Finds out where solar panels give the most: direction, slope, and the places a house offers. */
-
-export const SOLAR_GOALS = ["year", "winter", "summer", "today"] as const;
-export type SolarGoal = (typeof SOLAR_GOALS)[number];
+/** Finds out where solar panels give the most, from the places a house has and the shadow there. */
 
 interface TypicalDay {
   light: SunMinute[];
   airC: number[];
-  /** Days it stands for. */
+  /** Days of the year it stands for. */
   days: number;
 }
 
@@ -35,132 +36,158 @@ const typical = (season: Climate["season"], sunshineHours: number, coldestC: num
   days,
 });
 
-/** Average days of Central Europe. */
-const WINTER = typical("winter", 2, -1, 4, 91);
-const SPRING = typical("spring", 5, 5, 14, 183);
-const SUMMER = typical("summer", 8, 14, 25, 91);
+/** Average days of Central Europe; together one year. */
+const YEAR: TypicalDay[] = [typical("winter", 2, -1, 4, 91), typical("spring", 5, 5, 14, 183), typical("summer", 8, 14, 25, 91)];
 
-export function goalDays(goal: SolarGoal, climate: Climate): TypicalDay[] {
-  if (goal === "winter") return [WINTER];
-  if (goal === "summer") return [SUMMER];
-  if (goal === "today") return [{ light: sunDay(climate), airC: outdoorCurve(climate), days: 1 }];
-  return [WINTER, SPRING, SUMMER];
+type Position = Pick<PanelGroup, "faces" | "tiltDeg" | "shadow">;
+
+/** Electricity of 1 kW of panels in a year, in kWh. */
+export function yearPerKW({ faces, tiltDeg, shadow }: Position): number {
+  return YEAR.reduce((sum, d) => sum + (d.days * groupPower({ peakKW: 1, faces, tiltDeg, shadow }, d.light, d.airC).reduce((a, b) => a + b, 0)) / 60_000, 0);
 }
 
-/** Electricity of 1 kW of panels over all days of the goal, in kWh. */
-export function yieldPerKW(faces: Compass, tiltDeg: number, days: TypicalDay[]): number {
-  return days.reduce((sum, d) => sum + (d.days * solarPower({ peakKW: 1, faces, tiltDeg }, d.light, d.airC).reduce((a, b) => a + b, 0)) / 60_000, 0);
-}
-
-/** Only the light that falls on the panels; ten times faster, for trying many directions. */
-const lightOn = (faces: Compass, tiltDeg: number, days: TypicalDay[]): number => {
+/** Only the light that falls on the panels; much faster, for trying many directions. */
+const lightOn = (faces: Compass, tiltDeg: number): number => {
   const azimuth = compassDegrees(faces);
   let sum = 0;
-  for (const d of days) for (let m = 0; m < d.light.length; m += 10) if (d.light[m].horizontal > 0) sum += d.days * onSurface(d.light[m], azimuth, tiltDeg);
+  for (const d of YEAR) for (let m = 0; m < d.light.length; m += 10) if (d.light[m].horizontal > 0) sum += d.days * onSurface(d.light[m], azimuth, tiltDeg);
   return sum;
 };
 
-/** The best direction and slope when the panels can stand anywhere. */
-export function bestDirection(goal: SolarGoal, climate: Climate): { faces: Compass; tiltDeg: number; kWhPerKW: number } {
-  const days = goalDays(goal, climate);
+/** The best direction and slope when panels can stand anywhere without shadow. It is the same for every house. */
+export const BEST: { faces: Compass; tiltDeg: number; kWhPerKW: number } = (() => {
   let best = { faces: "S" as Compass, tiltDeg: 35, light: -1 };
   for (const faces of COMPASS) {
     for (let tiltDeg = 0; tiltDeg <= 90; tiltDeg += 5) {
-      const light = lightOn(faces, tiltDeg, days);
+      const light = lightOn(faces, tiltDeg);
       if (light > best.light * 1.0001) best = { faces, tiltDeg, light };
     }
   }
-  return { faces: best.faces, tiltDeg: best.tiltDeg, kWhPerKW: yieldPerKW(best.faces, best.tiltDeg, days) };
-}
+  return { faces: best.faces, tiltDeg: best.tiltDeg, kWhPerKW: yearPerKW({ ...best, shadow: "none" }) };
+})();
 
-/** Roof area that 1 kW of panels covers, m². On a flat roof they need space between the rows. */
+/** What a place gives compared with the best one, 0-1. */
+export const placeShare = (position: Position): number => Math.min(1, yearPerKW(position) / BEST.kWhPerKW);
+
+export type PlaceRating = "very good" | "good" | "weak" | "not worth it";
+export const ratingOf = (share: number): PlaceRating => (share >= 0.9 ? "very good" : share >= 0.72 ? "good" : share >= 0.5 ? "weak" : "not worth it");
+
+// ---------------------------------------------------------------------------
+// Space
+// ---------------------------------------------------------------------------
+
+/** Area that 1 kW of panels needs, m². On stands they need space between the rows. */
 const M2_PER_KW = 5;
-const M2_PER_KW_FLAT = 10;
-/** Edges, chimney and roof windows leave about this much of a roof side. */
-const USABLE = 0.75;
+const M2_PER_KW_STANDS = 10;
+const onStands = (place: PanelPlace): boolean => place === "flat" || place === "garden";
 
-export interface SolarPlace {
-  id: string;
-  label: string;
-  faces: Compass;
-  tiltDeg: number;
-  /** Power that fits there; null = only limited by the garden. */
-  maxKW: number | null;
-  kWhPerKW: number;
-  /** Compared with the best direction and slope, 0-1. */
-  share: number;
+/** Power that fits at a place, in kW; null when its size is not known. */
+export const spaceKW = (group: Pick<PanelGroup, "place" | "areaM2">): number | null =>
+  group.areaM2 === null ? null : Math.floor((group.areaM2 / (onStands(group.place) ? M2_PER_KW_STANDS : M2_PER_KW)) * 10 + 1e-6) / 10;
+
+/** Puts the wanted power on the places, the best first. Places that are not worth it stay empty. */
+export function distribute(groups: PanelGroup[], totalKW: number): PanelGroup[] {
+  let left = totalKW;
+  const power = new Map<string, number>();
+  for (const { group, share } of groups.map((group) => ({ group, share: placeShare(group) })).sort((a, b) => b.share - a.share)) {
+    const kW = ratingOf(share) === "not worth it" ? 0 : Math.round(Math.min(left, spaceKW(group) ?? left) * 10) / 10;
+    power.set(group.id, kW);
+    left -= kW;
+  }
+  return groups.map((g) => ({ ...g, peakKW: power.get(g.id)! }));
 }
 
-const COMPASS_WORDS: Record<Compass, string> = {
-  N: "north",
-  NE: "north-east",
-  E: "east",
-  SE: "south-east",
-  S: "south",
-  SW: "south-west",
-  W: "west",
-  NW: "north-west",
-};
+export const totalKW = (solar: Pick<SolarPanels, "groups">): number => Math.round(solar.groups.reduce((sum, g) => sum + g.peakKW, 0) * 10) / 10;
 
-/** Slope of a roof the app knows nothing about. */
+/** How good the places with panels are on average, 0-1. */
+export function solarShare(solar: Pick<SolarPanels, "groups">): number {
+  const total = solar.groups.reduce((sum, g) => sum + g.peakKW, 0);
+  return total > 0 ? solar.groups.reduce((sum, g) => sum + g.peakKW * placeShare(g), 0) / total : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Places of a house
+// ---------------------------------------------------------------------------
+
+/** What the user says about the roof. `known` = the house has rooms under a sloped roof, so the app knows it. */
+export const ROOF_KINDS = ["known", "sidesA", "sidesB", "four", "flat", "none"] as const;
+export type RoofKind = (typeof ROOF_KINDS)[number];
+
+export const isRoofKnown = (house: House): boolean => house.floors.some((f) => f.rooms.some(hasSlopedRoof));
+
+const lower = (c: Compass) => COMPASS_LABELS[c].toLowerCase();
+
+/** The question about the roof, with the directions of this house. */
+export function roofKindLabels(house: House): Partial<Record<RoofKind, string>> {
+  const side = (i: number) => lower(wallCompass(house.topFaces, i));
+  const rest = { flat: "Flat", none: "No panels on the roof" };
+  if (isRoofKnown(house)) return { known: "Sloped, as in your rooms under the roof", ...rest };
+  return {
+    sidesA: `Sloped, two sides: ${side(0)} and ${side(2)}`,
+    sidesB: `Sloped, two sides: ${side(1)} and ${side(3)}`,
+    four: "Sloped, four sides",
+    ...rest,
+  };
+}
+
+/** Edges, chimney and roof windows leave about this much of a roof. */
+const USABLE = 0.75;
 const USUAL_SLOPE = 35;
+const m2 = (area: number) => Math.round(area * USABLE);
 
-/** All places for panels at this house, the best first. */
-export function solarPlaces(house: House, goal: SolarGoal, climate: Climate): SolarPlace[] {
-  const days = goalDays(goal, climate);
-  const best = bestDirection(goal, climate);
-  const places: Omit<SolarPlace, "kWhPerKW" | "share">[] = [];
-  const fits = (m2: number, perKW: number) => Math.round((m2 / perKW) * 10) / 10;
-
-  const attics = house.floors.flatMap((f) => f.rooms).filter(hasSlopedRoof);
+/** Area of the top floor, which is about what the roof covers. */
+function topFloorArea(house: House): number {
   const top = house.floors.filter((f) => f.rooms.length > 0 && f.level >= 0).sort((a, b) => b.level - a.level)[0];
-  const topArea = top ? top.rooms.reduce((sum, r) => sum + roomArea(r), 0) : 0;
+  return top ? top.rooms.reduce((sum, r) => sum + roomArea(r), 0) : 0;
+}
 
-  if (attics.length > 0) {
-    for (const side of [0, 2]) {
-      const surfaces = attics.flatMap((room) =>
-        roomSurfaces(room)
-          .filter((s) => s.kind === "roof" && s.side === side)
-          .map((s) => ({ s, free: s.areaM2 - room.walls[s.index].windows.reduce((sum, w) => sum + boxAreaM2(w), 0) })),
-      );
-      const faces = wallCompass(house.topFaces, side);
-      places.push({
-        id: `roof-${faces}`,
-        label: `Your roof, side facing ${COMPASS_WORDS[faces]}`,
-        faces,
-        tiltDeg: Math.round(surfaces[0].s.tiltDeg),
-        maxKW: fits(surfaces.reduce((sum, x) => sum + x.free, 0) * USABLE, M2_PER_KW),
+/** The roof sides of a house as places for panels, still empty. */
+export function roofPlaces(house: House, kind: RoofKind): PanelGroup[] {
+  const place = (side: number, areaM2: number, tiltDeg: number): PanelGroup => {
+    const faces = wallCompass(house.topFaces, side);
+    return newPanelGroup({ place: "roof", name: `Roof, ${lower(faces)} side`, peakKW: 0, faces, tiltDeg, areaM2: m2(areaM2) });
+  };
+  const area = topFloorArea(house);
+  const sloped = area / Math.cos((USUAL_SLOPE * Math.PI) / 180);
+  switch (kind) {
+    case "known": {
+      const attics = house.floors.flatMap((f) => f.rooms).filter(hasSlopedRoof);
+      return [0, 2].map((side) => {
+        const sides = attics.flatMap((room) => roomSurfaces(room).filter((s) => s.kind === "roof" && s.side === side).map((s) => ({ s, room })));
+        const free = sides.reduce((sum, { s, room }) => sum + s.areaM2 - room.walls[s.index].windows.reduce((all, w) => all + boxAreaM2(w), 0), 0);
+        return place(side, free, Math.round(sides[0]?.s.tiltDeg ?? USUAL_SLOPE));
       });
     }
-  } else if (topArea > 0) {
-    // The shape of the roof is not known: a sloped roof can face either pair of sides.
-    const half = topArea / 2 / Math.cos((USUAL_SLOPE * Math.PI) / 180);
-    for (const side of [0, 1, 2, 3]) {
-      const faces = wallCompass(house.topFaces, side);
-      places.push({ id: `roof-${faces}`, label: `Sloped roof, side facing ${COMPASS_WORDS[faces]}`, faces, tiltDeg: USUAL_SLOPE, maxKW: fits(half * USABLE, M2_PER_KW) });
-    }
-    places.push({ id: "flat", label: "Flat roof, on stands", faces: best.faces, tiltDeg: best.tiltDeg, maxKW: fits(topArea * USABLE, M2_PER_KW_FLAT) });
+    case "sidesA":
+      return [0, 2].map((side) => place(side, sloped / 2, USUAL_SLOPE));
+    case "sidesB":
+      return [1, 3].map((side) => place(side, sloped / 2, USUAL_SLOPE));
+    case "four":
+      return [0, 1, 2, 3].map((side) => place(side, sloped / 4, USUAL_SLOPE));
+    case "flat":
+      return [newPanelGroup({ place: "flat", name: "Flat roof", peakKW: 0, faces: BEST.faces, tiltDeg: BEST.tiltDeg, areaM2: m2(area) })];
+    case "none":
+      return [];
   }
-  places.push({ id: "garden", label: "Garden, on stands", faces: best.faces, tiltDeg: best.tiltDeg, maxKW: null });
-  const sunny = [0, 1, 2, 3].map((side) => wallCompass(house.topFaces, side)).sort((a, b) => lightOn(b, 90, days) - lightOn(a, 90, days))[0];
-  places.push({ id: "wall", label: `Wall or balcony facing ${COMPASS_WORDS[sunny]}`, faces: sunny, tiltDeg: 90, maxKW: null });
-
-  return places
-    .map((p) => {
-      const kWhPerKW = yieldPerKW(p.faces, p.tiltDeg, days);
-      return { ...p, kWhPerKW, share: best.kWhPerKW > 0 ? Math.min(1, kWhPerKW / best.kWhPerKW) : 0 };
-    })
-    .sort((a, b) => b.share - a.share);
 }
 
-/** The best place on the roof for the whole year; used when the app suggests panels. */
-export function bestRoofPlace(house: House, climate: Climate): SolarPlace {
-  const places = solarPlaces(house, "year", climate);
-  return places.find((p) => p.id.startsWith("roof")) ?? places[0];
+/** A place besides the roof, still empty. */
+export function extraPlace(house: House, place: "garage" | "garden" | "wall" | "other"): PanelGroup {
+  const sunny = [0, 1, 2, 3].map((side) => wallCompass(house.topFaces, side)).sort((a, b) => lightOn(b, 90) - lightOn(a, 90))[0];
+  switch (place) {
+    case "garage":
+      return newPanelGroup({ place, name: "Roof of the garage", peakKW: 0, faces: sunny, tiltDeg: 15, areaM2: 18 });
+    case "garden":
+      return newPanelGroup({ place, name: "Garden", peakKW: 0, faces: BEST.faces, tiltDeg: BEST.tiltDeg, areaM2: 20 });
+    case "wall":
+      return newPanelGroup({ place, name: `Wall or balcony, ${lower(sunny)} side`, peakKW: 0, faces: sunny, tiltDeg: 90, areaM2: 5 });
+    case "other":
+      return newPanelGroup({ place, name: "Another place", peakKW: 0, areaM2: 20 });
+  }
 }
 
-/** How much of the possible electricity the panels give as they are now, 0-1, over the year. */
-export function solarShare(solar: SolarPanels, climate: Climate): number {
-  const best = bestDirection("year", climate);
-  return Math.min(1, yieldPerKW(solar.faces, solar.tiltDeg, goalDays("year", climate)) / best.kWhPerKW);
+/** The best roof side when nobody has said anything about the roof yet. */
+export function bestRoofPlace(house: House): PanelGroup {
+  const places = isRoofKnown(house) ? roofPlaces(house, "known") : [...roofPlaces(house, "sidesA"), ...roofPlaces(house, "sidesB")];
+  return places.sort((a, b) => placeShare(b) - placeShare(a))[0];
 }

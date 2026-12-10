@@ -6,6 +6,7 @@ export * from "./geometry";
 export * from "./usage";
 export * from "./pool";
 export * from "./stove";
+export * from "./season";
 export * from "./sun";
 export * from "./fuels";
 export * from "./applianceHeat";

@@ -45,7 +45,7 @@ import { ModelOptionsBar } from "../components/ModelOptionsBar";
 import { HeatShareField, PoolFields, SourceField, WhenField } from "../components/ObjectFields";
 import { RoomScene, type Selection } from "../components/RoomScene";
 import { Select } from "../components/Select";
-import { TemperatureChart } from "../components/TemperatureChart";
+import { TemperatureChart, wantedSeries } from "../components/TemperatureChart";
 import { TimesField } from "../components/TimesField";
 import { formatKWh, formatTemp, formatWatts } from "../format";
 import { COMPASS_LABELS, DOOR_LABELS, GLASS_LABELS, INSULATION_LABELS, INSULATION_NOTES, SHADE_LABELS } from "../glossary";
@@ -228,6 +228,7 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
             beam={project.options.sun ? sunMinutes[minute].beam : 0}
             clear={Math.min(1, project.climate.sunshineHours / daylightHours(project.climate.season))}
             running={running}
+            windowsOpen={(heat?.gains.airingW[minute] ?? 0) < -1}
             adults={present ? room.people.adults : 0}
             children={present ? room.people.children : 0}
           />
@@ -270,7 +271,7 @@ function RoomSimulation({ room, project, simulation, pending, dispatch }: Simula
               onPick={(m) => setMinute(Math.min(1435, Math.round(m / 5) * 5))}
               series={[
                 { label: room.name || "Room", kind: "room", values: heat.tempC },
-                { label: "Wanted", kind: "wanted", values: heat.wantedLowC },
+                ...wantedSeries(heat),
                 { label: "Outdoors", kind: "outside", values: outsideC },
               ]}
             />
@@ -735,6 +736,7 @@ const BALANCE_LABELS: Record<BalanceItem["part"], string> = {
   people: "People",
   appliances: "Other objects",
   pool: "Pool",
+  airing: "Open windows",
   walls: "Walls",
   windows: "Windows",
   doors: "Doors",

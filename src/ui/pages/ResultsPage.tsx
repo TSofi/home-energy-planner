@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
-import { formatTime, hasElectricity, isFurniture, type Project } from "../../engine";
+import { formatTime, hasElectricity, isFurniture, type Project, type Season } from "../../engine";
 import { SOURCE_LABELS, TYPE_LABELS } from "../../domain/catalog";
+import { SeasonCompare } from "../components/SeasonCompare";
 import type { Simulation } from "../simulation/useSimulation";
 import type { ProjectAction } from "../state/projectReducer";
 import { AdvicePanel } from "../components/AdvicePanel";
@@ -15,9 +16,10 @@ interface Props {
   pending: boolean;
   dispatch: (action: ProjectAction) => void;
   onTry: (project: Project, what: string) => void;
+  onSeason: (season: Season) => void;
 }
 
-export function ResultsPage({ simulation, pending, dispatch, onTry }: Props) {
+export function ResultsPage({ simulation, pending, dispatch, onTry, onSeason }: Props) {
   const { project, result } = simulation;
   const electricity = hasElectricity(project.house);
   const { grid, solar } = project.house.electricity;
@@ -90,6 +92,7 @@ export function ResultsPage({ simulation, pending, dispatch, onTry }: Props) {
       </section>
 
       <AdvicePanel simulation={simulation} dispatch={dispatch} onTry={onTry} />
+      <SeasonCompare simulation={simulation} onSeason={onSeason} />
 
       {!grid && solar && result.shortMinutes > 0 && (
         <p className="banner error">

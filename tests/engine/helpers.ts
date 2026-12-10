@@ -62,7 +62,8 @@ export const climate = (patch: Partial<Climate> = {}): Climate => ({
 /** A project with one floor holding the given rooms. */
 export function project(rooms: Room[], pricePerKWh = 0.3): Project {
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
+    seasons: {},
     house: { ...houseOf(), floors: [{ id: "f", name: "Ground floor", level: 0, rooms }] },
     tariff: { pricePerKWh, currency: "EUR" },
     climate: climate(),

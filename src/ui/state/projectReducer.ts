@@ -14,11 +14,14 @@ import {
   type ModelOptions,
   type Project,
   type Room,
+  type Season,
+  type SeasonPlan,
 } from "../../engine";
 import { newHeatSource, usualWarmTimes } from "../../domain/defaults";
 import { newAppliance, newRoom } from "../../domain/factories";
 import { addMissingRadiators } from "../../domain/heating";
 import { addPool, fittedFor, type PoolPlace } from "../../domain/pools";
+import { inSeason } from "../../domain/seasons";
 import { newId } from "../../domain/ids";
 
 /** The fields that describe how a room keeps its heat; they can be copied between rooms. */
@@ -56,6 +59,8 @@ export type ProjectAction =
   | { type: "setPrice"; pricePerKWh: number }
   /** The hours around the warmest moment follow from the season and the temperature. */
   | { type: "setClimate"; patch: Partial<Climate> }
+  /** Shows the house in a season. Without a plan the one of before (or the suggested one) is used. */
+  | { type: "setSeason"; season: Season; plan?: SeasonPlan; weatherMoves?: boolean }
   | { type: "setOptions"; patch: Partial<ModelOptions> };
 
 type House = Project["house"];
@@ -225,6 +230,8 @@ export function projectReducer(project: Project, action: ProjectAction): Project
     }
     case "addPool":
       return addPool(project, action.place, centralSource(project.house));
+    case "setSeason":
+      return inSeason(project, action.season, action.plan, action.weatherMoves);
     case "setOptions":
       return { ...project, options: { ...project.options, ...action.patch } };
     case "addMissingRadiators":

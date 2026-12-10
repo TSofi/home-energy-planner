@@ -16,6 +16,9 @@ What it does today:
 - **Energy**: electricity from the grid, solar panels with a battery, gas, bottled gas, oil,
   pellets, wood, district heating, heat pump; each with its own price. Every heater can run on a
   different one, also on solar panels only. A house can have no electricity at all (tents).
+- **Seasons**: buttons for winter, spring / autumn and summer on every page. The first time, the app asks
+  before it changes anything: heating and stoves on or off, open windows, air conditioners, outdoor
+  pool. Every season keeps its own weather and choices; "Your house in every season" compares them.
 - **Heat model**: insulation level and wanted temperature per room (can be copied to other
   rooms), walls, windows, doors and people; weather and ground temperature. Rooms exchange heat
   with each other, the outdoors and the ground. Heaters with a thermostat use only what the room
@@ -23,8 +26,9 @@ What it does today:
 - **"i" buttons** next to less common words, with a simple explanation.
 - **Tariff**: one flat price per kWh of electricity, in EUR.
 - **Simulation**: one day, minute by minute (1440 steps).
-- **Solar panels**: "Find the best place" compares the roof sides, garden and wall of the house by
-  direction, slope and space, for the year, a season or the entered weather.
+- **Solar panels** in several places: a short questionnaire asks where there is space (roof sides, garage,
+  garden, wall), how much, and when trees or houses throw shadow on it, then spreads the panels over the
+  best places.
 - **Advice**: judges comfort, heat loss and costs, names the reason when a room is too hot, and lists
   improvements with how it is now. Every idea is simulated in
   a copy of the house, so its saving is calculated; "Try it" puts it into the house and can be undone.
@@ -36,8 +40,7 @@ What it does today:
 - An **example house** with made-up data loads on first start; a glamping site without electricity
   can be added as another house.
 
-Not built yet (planned): different days and regions, opening windows on cool nights,
-automation rules, scenario comparison. See [Extending](#extending) for where they fit.
+Not built yet (planned): different months and regions, automation rules, scenario comparison. See [Extending](#extending) for where they fit.
 
 ## Requirements
 
@@ -71,6 +74,7 @@ src/
     geometry.ts            shapes of rooms, walls, roof sides, windows and doors
     usage.ts               when an object runs: clock times or "times a day"
     pool.ts                heat of a swimming pool
+    season.ts              the house as it is used in the shown season
     stove.ts               heat of a wood stove from kilos of wood; days with and without a fire
     applianceHeat.ts       how much heat appliances and people give to a room
     fuels.ts               units, energy and cost of heat sources
@@ -86,7 +90,9 @@ src/
     simulateHouse.ts       the simulation as the app uses it, with the places of objects
     placement.ts           where objects stand in a room
     placeEffects.ts        what the place of a radiator or fridge changes
-    solarPlaces.ts         the best direction, slope and place for solar panels
+    seasons.ts             usual weather and suggested choices per season; changing the season
+    seasonCompare.ts       the same house in all seasons
+    solarPlaces.ts         how good a place for solar panels is; spreads panels over places
     labels.ts              names of choices shown to the user
     catalog.ts             all objects that can be added, with typical values and sizes
     exampleHouse.ts        the example house loaded on first start
@@ -111,7 +117,9 @@ src/
     room3d.ts              geometry of the 3D view: projection, dragging, sunlit spots
     openings.ts            free places for new windows and doors
     components/            input fields, ScheduleEditor, RoomScene (3D view), ObjectFields,
-                           AddObjectDialog, TimesField, EnergyCard, WeatherCard, PoolCard, AdvicePanel, InfoTip, AdminPanel, HeatResults, LoadCurveChart and TemperatureChart (plain SVG)
+                           AddObjectDialog, TimesField, EnergyCard, SolarQuestions, WeatherCard, SeasonBar,
+                           SeasonCompare, PoolCard, AdvicePanel, InfoTip, AdminPanel, HeatResults,
+                           LoadCurveChart and TemperatureChart (plain SVG)
     glossary.ts            texts of the "i" buttons
     format.ts              number / money formatting
     styles.css
@@ -131,7 +139,10 @@ hand-written SVG, so there is no chart library.
 A project is a plain JSON object. This is exactly what is saved and exported.
 
 ```ts
-interface Project   { schemaVersion: 6; house: House; tariff: Tariff; climate: Climate; options: ModelOptions }
+interface Project   { schemaVersion: 7; house: House; tariff: Tariff; climate: Climate;  // of the shown season
+                      options: ModelOptions; seasons: Partial<Record<Season, SeasonPlan>> }
+interface SeasonPlan { climate: Climate; heating: boolean; stoves: boolean; ac: "asSet" | "heat" | "cool" | "off";
+                      coolToC: number; airing: boolean; outdoorPool: boolean }  // airing = windows are opened
 interface ModelOptions { sun: boolean; people: boolean }          // counted in the rooms or not
 interface Climate   { coldestC: number; warmestC: number; warmFrom: string; warmTo: string;  // "HH:MM"
                       sunshineHours: number; season: "winter" | "spring" | "summer"; groundC: number }
@@ -139,8 +150,10 @@ interface House     { id: string; name: string; topFaces: Compass; electricity: 
                       heatSources: HeatSource[]; smartHeating: { setbackC: number } | null;
                       floors: Floor[]; garden: Appliance[] }
 interface ElectricitySupply { grid: boolean; solar: SolarPanels | null }
-interface SolarPanels { peakKW: number; faces: Compass; tiltDeg: number; batteryKWh: number;
-                      sellPrice: number | null }                      // null = not sold
+interface SolarPanels { groups: PanelGroup[]; batteryKWh: number; sellPrice: number | null }  // null = not sold
+interface PanelGroup { id: string; place: "roof" | "flat" | "garage" | "garden" | "wall" | "other"; name: string;
+                      peakKW: number; faces: Compass; tiltDeg: number;   // 0 kW = a place without panels
+                      shadow: "none" | "morning" | "afternoon" | "most"; areaM2: number | null }
 interface HeatSource { kind: HeatSourceKind; pricePerUnit: number; unit: string; efficiency: number }
 interface Floor     { id: string; name: string; level: number; rooms: Room[] }   // level 0 = ground floor
 interface Room      { id: string; name: string; shape: RoomShape; lengthM: number; widthM: number;
@@ -260,13 +273,22 @@ C · dT/dt = Σ G · (T_other − T) + heating
   when the room gets warmer than wanted or it is hot outside.
 - **Smart heating control**: while nobody is in a room (from its people and times) the wanted
   temperature is lower; heating starts 2 hours early. All heaters except fires stop in time.
+- **Season**: a season without a plan uses the house exactly as its rooms say. With a plan, heaters,
+  stoves, air conditioners and the outdoor pool are switched by it.
+- **Open windows** (a choice of each season): while a room is too warm and it is cooler outside, up to
+  150 m³ of air per hour and m² of window, at most 10 times the air of the room per hour.
+- **Comfort**: in winter a room should hold its wanted temperature (up to 0.5 °C less). Too hot is more than
+  26 °C for over an hour a day. With open windows the limit follows the weather:
+  0.33 × mean outdoor temperature + 20.8 °C (EN 16798-1), between 26 and 30 °C. Without heating in the
+  season, 18 °C is enough.
 - **Open doors** between rooms pass 60 W per m² of door and degree, about 100 W per degree for a whole
   door. A door without a chosen room, or a closed one, changes nothing.
 - **Places**: a radiator at an outside wall loses the heat that its 25 °C warmer back sends through the
   wall or window. A fridge uses 5 % more for every degree of warm air from a stove, oven or radiator
   nearby (full effect up to 15 cm, none from 80 cm).
-- **Solar panels**: sunlight on the tilted panels × their power × 86 % for losses, minus 0.4 % for every
-  degree the panel is warmer than 25 °C. A battery loses
+- **Solar panels**: for every place, sunlight on the tilted panels × their power × 86 % for losses, minus 0.4 % for every
+  degree the panel is warmer than 25 °C. Shadow leaves 20 % of the direct sun: all
+  day, or in the morning / afternoon while the sun is below 45°. A battery loses
   5 % when charging and 5 % when giving the energy back.
 - **Wood stove**: 4.1 kWh per kg of wood (pellets 4.8) × efficiency, spread evenly over the hours it
   burns. It has no thermostat.
@@ -278,8 +300,8 @@ C · dT/dt = Σ G · (T_other − T) + heating
   estimate is not distorted by a starting temperature.
 
 Simplifications: the app has no floor plan, so inside walls are shared among all rooms of a floor,
-and doors between rooms matter only when the user says which room is behind them. Shade from trees or other houses, opening windows
-on a cool summer night, and the small electricity a gas boiler needs are not included. Objects the user has not moved
+and doors between rooms matter only when the user says which room is behind them. Shadow of trees and other
+houses counts for solar panels only, not for windows, and the small electricity a gas boiler needs is not included. Objects the user has not moved
 stand where the app found space.
 
 ## Admin panel

@@ -10,6 +10,7 @@ import { InfoTip } from "../components/InfoTip";
 import { HeatShareField, PoolFields, SourceField, WhenField, fireText } from "../components/ObjectFields";
 import { PoolCard } from "../components/PoolCard";
 import { RoomHeatFields } from "../components/RoomHeatFields";
+import type { SeasonQuestion } from "../components/SeasonBar";
 import { WeatherCard } from "../components/WeatherCard";
 import type { ProjectAction } from "../state/projectReducer";
 import { wallsText } from "../surfaceNames";
@@ -18,12 +19,13 @@ interface Props {
   project: Project;
   dispatch: (action: ProjectAction) => void;
   onOpenRoom: (roomId: string) => void;
+  onSeason: (question: SeasonQuestion) => void;
 }
 
 /** From the ground floor up, then the basements: a new floor always appears right above the buttons that add it. */
 const floorOrder = (a: Floor, b: Floor) => Number(a.level < 0) - Number(b.level < 0) || Math.abs(a.level) - Math.abs(b.level);
 
-export function HouseEditorPage({ project, dispatch, onOpenRoom }: Props) {
+export function HouseEditorPage({ project, dispatch, onOpenRoom, onSeason }: Props) {
   const { house } = project;
   const floors = [...house.floors].sort(floorOrder);
   const [added, setAdded] = useState<string | null>(null);
@@ -54,7 +56,7 @@ export function HouseEditorPage({ project, dispatch, onOpenRoom }: Props) {
         </span>
       </section>
 
-      <WeatherCard climate={project.climate} dispatch={dispatch} />
+      <WeatherCard climate={project.climate} dispatch={dispatch} onAsk={onSeason} />
       <EnergyCard project={project} dispatch={dispatch} />
 
       {floors.length === 0 && <p className="empty">This house has no floors yet. Add one to start.</p>}
@@ -98,7 +100,7 @@ function confirmDelete(what: string, name: string, children: number, childName: 
   return window.confirm(`Delete ${what} "${name}" with its ${children} ${childName}?`);
 }
 
-interface FloorProps extends Omit<Props, "project"> {
+interface FloorProps extends Omit<Props, "project" | "onSeason"> {
   floor: Floor;
   floors: Floor[];
   house: House;

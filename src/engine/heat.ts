@@ -1,6 +1,6 @@
 import { ADULT_HEAT_W, CHILD_HEAT_W, hasThermostat, heatPerWatt, isClimateAppliance, isCooling } from "./applianceHeat";
 import { energyPerWatt, hasElectricity, missesFuel, solarOnly, sourceOf } from "./fuels";
-import { roomArea } from "./geometry";
+import { boxAreaM2, roomArea, roomVolume } from "./geometry";
 import { poolCapacity, poolFlows } from "./pool";
 import { shadeClosed, solarPower, sunOnRoom, type RoomSun, type SunMinute } from "./sun";
 import {
@@ -16,7 +16,8 @@ import {
   type ThermalNetwork,
 } from "./thermalNetwork";
 import { MINUTES_PER_DAY, scheduleMask } from "./time";
-import type { Appliance, DayResult, House, Pool, Room, RoomGains } from "./types";
+import { SUMMER_LOW_C } from "./season";
+import type { Appliance, DayResult, House, Pool, Room, RoomGains, SeasonPlan } from "./types";
 import { operation } from "./usage";
 
 /**
@@ -73,18 +74,41 @@ export interface HouseDayOptions {
   people?: boolean;
   /** By appliance id; left out = the place of objects does not matter. */
   places?: PlaceEffects;
+  /** How the house is used in this season. */
+  season?: SeasonPlan;
 }
 
 /** Smart heating starts this long before somebody comes, so that the room is warm in time. */
 const PREHEAT_MINUTES = 120;
 
 /** Limits of the temperature a room should have, per minute, and those the heating works with. */
-export function wantedLimits(room: Room, house: House): { low: number[]; high: number[]; heatTo: number[] } {
+export interface WantedLimits {
+  /** Limits of what people find pleasant. */
+  low: number[];
+  high: number[];
+  /** What the thermostats of heaters and air conditioners aim for. */
+  heatTo: number[];
+  coolTo: number[];
+}
+
+/**
+ * With open windows people are content with more warmth the warmer it is
+ * outside: 0.33 × outdoor mean + 20.8 °C (EN 16798-1, best category), here
+ * between 26 and 30 °C. The rooms count as too hot 3 °C above `high`.
+ */
+const pleasantHigh = (meanOutsideC: number): number => Math.max(26, Math.min(30, 0.33 * meanOutsideC + 20.8)) - 3;
+
+export function wantedLimits(room: Room, house: House, season?: SeasonPlan, meanOutsideC = 0): WantedLimits {
   const target = room.targetTempC;
-  const constant = () => new Array<number>(MINUTES_PER_DAY).fill(target);
+  const constant = (value = target) => new Array<number>(MINUTES_PER_DAY).fill(value);
+  // Whoever opens the windows or cools expects warm rooms, not exactly the temperature of winter.
+  const isWarm = season && (season.airing || season.ac === "cool" || !season.heating);
+  const cool = isWarm ? Math.max(target, season.coolToC) : target;
+  const warm = isWarm ? Math.max(cool, season.airing ? pleasantHigh(meanOutsideC) : 0) : target;
+  if (season && !season.heating) return { low: constant(Math.min(target, SUMMER_LOW_C)), high: constant(warm), heatTo: constant(), coolTo: constant(cool) };
   const { people } = room;
   // A room without people in the plan may still be used, so it keeps its temperature.
-  if (!house.smartHeating || people.adults + people.children === 0) return { low: constant(), high: constant(), heatTo: constant() };
+  if (!house.smartHeating || people.adults + people.children === 0) return { low: constant(), high: constant(warm), heatTo: constant(), coolTo: constant(cool) };
   const { setbackC } = house.smartHeating;
   const here = scheduleMask(people.schedule);
   let next = Infinity;
@@ -95,8 +119,9 @@ export function wantedLimits(room: Room, house: House): { low: number[]; high: n
   }
   return {
     low: Array.from(here, (x) => (x ? target : target - setbackC)),
-    high: Array.from(here, (x) => (x ? target : target + setbackC)),
+    high: Array.from(here, (x) => (x ? warm : warm + setbackC)),
     heatTo: Array.from(soon, (x) => (x ? target : target - setbackC)),
+    coolTo: Array.from(here, (x) => (x ? cool : cool + setbackC)),
   };
 }
 
@@ -138,6 +163,10 @@ interface RoomPlan {
   floor: number | undefined;
   /** W/K between the warm floor and the room. */
   floorToRoom: number;
+  /** Heat that leaves through wide open windows, W/K; 0 when nobody opens them. */
+  airing: number;
+  /** Windows are closed again at this temperature. */
+  airTo: number;
   /** Temperatures the thermostats aim for, per minute. */
   heatTo: Series;
   coolTo: Series;
@@ -336,7 +365,7 @@ export function simulateHouseDay(house: House, outsideC: readonly number[], grou
     const startWh = storedWh;
     short.fill(0);
     for (const c of controlled) c.item.duty.fill(0);
-    for (const p of plans) for (const x of [p.gains.heatersW, p.gains.appliancesW, p.gains.sunW, p.gains.poolW]) x.fill(0);
+    for (const p of plans) for (const x of [p.gains.heatersW, p.gains.appliancesW, p.gains.sunW, p.gains.poolW, p.gains.airingW]) x.fill(0);
     for (const x of [gridW, solarUnusedW, solarOnlyW, scale.first, scale.limited]) x.fill(0);
 
     for (let minute = 0; minute < MINUTES_PER_DAY; minute++) {
@@ -469,7 +498,7 @@ export function simulateHouseDay(house: House, outsideC: readonly number[], grou
     gains: new Map(
       plans.map(({ room, gains: g }) => [
         room.id,
-        { heatersW: list(g.heatersW), appliancesW: list(g.appliancesW), peopleW: list(g.peopleW), sunW: list(g.sunW), poolW: list(g.poolW) },
+        { heatersW: list(g.heatersW), appliancesW: list(g.appliancesW), peopleW: list(g.peopleW), sunW: list(g.sunW), poolW: list(g.poolW), airingW: list(g.airingW) },
       ]),
     ),
     share: lists(share),
@@ -490,13 +519,15 @@ function emptyPlan(room: Room, house: House, net: ThermalNetwork, options: House
     options.sunInRooms && options.light
       ? sunOnRoom(room, house.topFaces, options.light, net.solidLoss.get(room.id)!, net.flatRoofLoss.get(room.id)!)
       : undefined;
-  const limits = wantedLimits(room, house);
+  const limits = wantedLimits(room, house, options.season);
   return {
     room,
     node,
     floor,
     heatTo: Float64Array.from(limits.heatTo),
-    coolTo: Float64Array.from(limits.high),
+    coolTo: Float64Array.from(limits.coolTo),
+    airing: options.season?.airing ? openWindowsWK(room) : 0,
+    airTo: Math.max(SUMMER_LOW_C, room.targetTempC),
     floorToRoom: net.nodes[node].links.find((l) => l.node === floor)?.conductance ?? 0,
     gains: {
       heatersW: zeros(),
@@ -504,6 +535,7 @@ function emptyPlan(room: Room, house: House, net: ThermalNetwork, options: House
       peopleW: options.people ? Float64Array.from(peopleHeatW(room)) : zeros(),
       sunW: zeros(),
       poolW: zeros(),
+      airingW: zeros(),
     },
     sun: sun && { openW: Float64Array.from(sun.openW), closedW: Float64Array.from(sun.closedW), shellW: Float64Array.from(sun.shellW) },
     scaled: false,
@@ -567,7 +599,13 @@ function roomNeeds(
   p.gains.heatersW[minute] += (plainRoom + plainFloor) * weight;
   p.gains.poolW[minute] += pool * weight;
 
-  const given = p.gains.peopleW[minute] + sun + plainRoom + waste + pool;
+  let airing = 0;
+  if (p.airing > 0 && t > p.airTo && t > outsideC) {
+    // Opened a little when it is a little too warm, wide when it is hot.
+    airing = -p.airing * Math.min(1, t - p.airTo) * (t - outsideC);
+    p.gains.airingW[minute] += airing * weight;
+  }
+  const given = p.gains.peopleW[minute] + sun + plainRoom + waste + pool + airing;
   heatW[p.node] = given;
   const flow = flows[p.node] + given;
   let floor = 0;
@@ -586,6 +624,16 @@ function roomNeeds(
     cool: flow - (capacity[p.node] * (p.coolTo[minute] - t)) / seconds,
     floor,
   };
+}
+
+/**
+ * Heat carried out by fresh air through open windows, W/K: about 150 m³ an hour
+ * for every m² of window, at most ten times the air of the room. A room without
+ * outside windows cannot be aired.
+ */
+export function openWindowsWK(room: Room): number {
+  const m2 = room.walls.reduce((sum, w) => sum + (w.outside ? w.windows.reduce((all, x) => all + boxAreaM2(x), 0) : 0), 0);
+  return 0.34 * Math.min(150 * m2, 10 * roomVolume(room));
 }
 
 const isCovered = (p: PoolPlan, minute: number) => p.pool.cover && p.swimming[minute] === 0;
@@ -666,7 +714,7 @@ export function simulateCooling(house: House, { outsideC, groundC, hours }: Cool
 
 /** One line of the heat balance of a room: positive = heat comes in, negative = heat goes out. */
 export interface BalanceItem {
-  part: "heaters" | "sun" | "people" | "appliances" | "pool" | LossPart | "neighbours";
+  part: "heaters" | "sun" | "people" | "appliances" | "pool" | "airing" | LossPart | "neighbours";
   watts: number;
 }
 
@@ -700,6 +748,7 @@ export function heatBalance(house: House, result: DayResult, groundC: number, ro
     { part: "people", watts: heat.gains.peopleW[minute] },
     { part: "appliances", watts: heat.gains.appliancesW[minute] },
     { part: "pool", watts: heat.gains.poolW[minute] },
+    { part: "airing", watts: heat.gains.airingW[minute] },
     ...LOSS_PARTS.map((part): BalanceItem => ({ part, watts: outside.get(part) ?? 0 })),
     { part: "neighbours", watts: neighbours },
   ];

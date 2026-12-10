@@ -1,18 +1,26 @@
 import { useMemo, useState } from "react";
-import { formatTime, simulateCooling, type DayResult, type Project, type RoomResult } from "../../engine";
-import { comfortOf } from "../../domain/comfort";
+import { formatTime, simulateCooling, type DayResult, type Project, type RoomHeatResult, type RoomResult } from "../../engine";
+import { comfortOf, comfortRange } from "../../domain/comfort";
 import { OUTDOOR_RANGE } from "../../domain/validate";
 import { formatKWh, formatTemp, formatWatts } from "../format";
 import type { ProjectAction } from "../state/projectReducer";
 import { NumberField } from "./fields";
 import { InfoTip } from "./InfoTip";
 import { ModelOptionsBar } from "./ModelOptionsBar";
-import { TemperatureChart } from "./TemperatureChart";
+import { TemperatureChart, wantedSeries } from "./TemperatureChart";
+
+/** "21.0 °C", or "18 – 28 °C" in a warm season. */
+function wantedText(heat: RoomHeatResult): string {
+  const range = comfortRange(heat);
+  if (!range) return formatTemp(heat.targetTempC);
+  return `${Math.round(Math.min(...range.low))} – ${Math.round(Math.max(...range.high))} °C`;
+}
 
 /** One sentence on whether the room reaches its wanted temperature, and why not. */
 export function comfortText({ heat }: Pick<RoomResult, "heat">): { ok: boolean; text: string } {
   const coldest = `drops to ${formatTemp(heat.minC)}`;
   const upTo = `up to ${formatTemp(heat.maxC)}`;
+  const isRange = comfortRange(heat) !== null;
   switch (comfortOf(heat)) {
     case "noHeating":
       return { ok: false, text: `No heating: ${coldest}` };
@@ -23,9 +31,9 @@ export function comfortText({ heat }: Pick<RoomResult, "heat">): { ok: boolean; 
     case "hot":
       return { ok: false, text: `Gets too warm: ${upTo}${heat.availableCoolW > 0 ? ", cooling is too weak or not on long enough" : ""}` };
     case "warm":
-      return { ok: true, text: `Warmer than wanted: ${upTo}` };
+      return { ok: true, text: isRange ? `Comfortable, for a short time ${upTo}` : `Warmer than wanted: ${upTo}` };
     default:
-      return { ok: true, text: "Stays at the wanted temperature" };
+      return { ok: true, text: isRange ? "Comfortable" : "Stays at the wanted temperature" };
   }
 }
 
@@ -81,7 +89,7 @@ export function HeatResults({ project, result, dispatch }: Props) {
           formatMinute={formatTime}
           series={[
             { label: room.name, kind: "room", values: room.heat.tempC },
-            { label: "Wanted", kind: "wanted", values: room.heat.wantedLowC },
+            ...wantedSeries(room.heat),
             { label: "Outdoors", kind: "outside", values: result.outsideC },
           ]}
         />
@@ -107,7 +115,7 @@ export function HeatResults({ project, result, dispatch }: Props) {
                   <td>
                     {r.name} <span className="muted small">{r.floorName}</span>
                   </td>
-                  <td className="num">{formatTemp(r.heat.targetTempC)}</td>
+                  <td className="num">{wantedText(r.heat)}</td>
                   <td className="num">
                     {formatTemp(r.heat.minC)} – {formatTemp(r.heat.maxC)}
                   </td>

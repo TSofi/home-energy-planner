@@ -41,11 +41,15 @@ export const GLOSSARY = {
     text: ["How long the sun is not hidden by clouds. Weather forecasts show this number. 0 = grey all day, 14 = a clear summer day."],
   },
   season: {
-    title: "Time of year",
+    title: "Season",
     text: [
-      "Decides how high the sun climbs and how long the day is. In winter the sun is low and shines deep into the room; in summer it is high.",
-      "The sun's path is the one of Central Europe.",
+      "A house is used differently in winter and in summer: heating, stove, open windows, air conditioning. Each season has its own weather and its own settings.",
+      "The first time you choose a season, the app asks what should change. Your rooms, walls and objects stay the same, and switching back brings back everything.",
     ],
+  },
+  seasonCompare: {
+    title: "Every season",
+    text: ["The same house, simulated in all three seasons. For a season you have not opened yet, the app uses the usual weather of Central Europe and its suggested settings."],
   },
   sun: {
     title: "Sunshine",
@@ -94,11 +98,11 @@ export const GLOSSARY = {
     ],
   },
   solarPlace: {
-    title: "The best place for solar panels",
+    title: "What makes a good place",
     text: [
-      "The app tries all directions and slopes and calculates how much electricity the panels would give.",
-      "For the whole year, south with 35° is usually best. In winter the sun is low, so steep panels give more; in summer flat ones do.",
-      "Panels on the east and west side give less in total, but more in the morning and evening, when you may need it.",
+      "Direction and slope: south with about 35° gives the most. East and west give about four fifths of that, but more in the morning and evening.",
+      "Shadow: trees in the east take the morning sun, trees in the west the evening sun. The app keeps panels away from places where it is not worth it.",
+      "Space: 1 kW of panels needs about 5 m² on a sloped roof, and 10 m² on a flat roof or in the garden, because the rows must not shade each other.",
     ],
   },
   smartHeating: {

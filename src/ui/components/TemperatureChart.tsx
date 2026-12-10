@@ -1,10 +1,22 @@
 import { useState, type PointerEvent } from "react";
+import type { RoomHeatResult } from "../../engine";
+import { comfortRange } from "../../domain/comfort";
 import { formatTemp } from "../format";
 
 export interface TemperatureSeries {
   label: string;
   kind: "room" | "outside" | "wanted";
   values: number[];
+}
+
+/** The wanted temperature of a room, or in a warm season the two limits of what is comfortable. */
+export function wantedSeries(heat: RoomHeatResult): TemperatureSeries[] {
+  const range = comfortRange(heat);
+  if (!range) return [{ label: "Wanted", kind: "wanted", values: heat.wantedLowC }];
+  return [
+    { label: "Comfortable up to", kind: "wanted", values: range.high },
+    { label: "Comfortable from", kind: "wanted", values: range.low },
+  ];
 }
 
 interface Props {

@@ -130,7 +130,7 @@ describe("left-over solar power", () => {
   const summer = (peakKW: number, sellPrice: number | null = null, grid = true): Project => {
     const p = exampleProject();
     p.climate = { ...p.climate, season: "summer", coldestC: 14, warmestC: 25, sunshineHours: 12 };
-    p.house.electricity = { grid, solar: { ...newSolarPanels(), peakKW, sellPrice } };
+    p.house.electricity = { grid, solar: { ...newSolarPanels({ peakKW }), sellPrice } };
     return p;
   };
   const advice = (p: Project) => solarAdvice(p, simulateHouse(p));

@@ -3,14 +3,35 @@
  * this is exactly what is stored and what an exported file contains.
  */
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export interface Project {
   schemaVersion: typeof SCHEMA_VERSION;
   house: House;
   tariff: Tariff;
+  /** Weather of the season that is shown. */
   climate: Climate;
   options: ModelOptions;
+  /** How the house is used in each season. A season without a plan uses everything exactly as the rooms say. */
+  seasons: Partial<Record<Season, SeasonPlan>>;
+}
+
+/** What people change in a house when the season changes. */
+export interface SeasonPlan {
+  /** Weather of this season, kept while another season is shown. */
+  climate: Climate;
+  /** Radiators, floor heating and other heaters may work. */
+  heating: boolean;
+  /** Wood stoves are lit. */
+  stoves: boolean;
+  /** All air conditioners: as set in the rooms, or the same for all. */
+  ac: "asSet" | "heat" | "cool" | "off";
+  /** Temperature that is pleasant when it is warm; air conditioners cool to it. */
+  coolToC: number;
+  /** Windows are opened while a room is too warm and it is cooler outside. */
+  airing: boolean;
+  /** A pool outside the house is in use. */
+  outdoorPool: boolean;
 }
 
 /** Heat the user can include in the simulation or leave out. */
@@ -55,12 +76,30 @@ export interface ElectricitySupply {
   solar: SolarPanels | null;
 }
 
-export interface SolarPanels {
-  /** Power of all panels in full sun ("kWp" on the offer). */
+export const SHADOWS = ["none", "morning", "afternoon", "most"] as const;
+/** When trees, hills or other houses keep the sun away. */
+export type Shadow = (typeof SHADOWS)[number];
+
+export const PANEL_PLACES = ["roof", "flat", "garage", "garden", "wall", "other"] as const;
+export type PanelPlace = (typeof PANEL_PLACES)[number];
+
+/** One place where panels are, or could be. */
+export interface PanelGroup {
+  id: string;
+  place: PanelPlace;
+  name: string;
+  /** Power of the panels there in full sun ("kWp" on the offer); 0 = a place without panels. */
   peakKW: number;
   faces: Compass;
   /** 0 = flat, 90 = upright. */
   tiltDeg: number;
+  shadow: Shadow;
+  /** Free space there; null = not known. */
+  areaM2: number | null;
+}
+
+export interface SolarPanels {
+  groups: PanelGroup[];
   /** Usable size of the battery; 0 = none. */
   batteryKWh: number;
   /** EUR per kWh for power that is sold to the grid; null = it is not sold. */
@@ -390,6 +429,8 @@ export interface RoomGains {
   sunW: number[];
   /** From the water of a pool in the room; negative when the water is colder. */
   poolW: number[];
+  /** Through windows that are opened to cool the room; never positive. */
+  airingW: number[];
 }
 
 export interface FuelResult {

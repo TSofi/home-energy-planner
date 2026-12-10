@@ -94,6 +94,8 @@ interface Props {
   clear: number;
   /** Share of full power by appliance id, 0-1. */
   running: Map<string, number>;
+  /** Somebody has opened the windows to let cool air in. */
+  windowsOpen: boolean;
   adults: number;
   children: number;
 }
@@ -102,6 +104,14 @@ const snap = (metres: number) => Math.round(metres * 20) / 20;
 const clamp = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
 const points = (list: Point2[]) => list.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
 const percent = (share: number) => `${Math.round(share * 100)}%`;
+
+/** The left half of a window, turned into the room. */
+function openSash(s: Surface, u: number, v: number, w: number, h: number): Point3[] {
+  const [ix, iy] = s.inward(u);
+  const into = ([x, y, z]: Point3): Point3 => [x + ix * w * 0.4, y + iy * w * 0.4, z];
+  const hinge = w * 0.12;
+  return [s.point(u, v), into(s.point(u + hinge, v)), into(s.point(u + hinge, v + h)), s.point(u, v + h)];
+}
 
 export function RoomScene(props: Props) {
   const { room, topFaces, yaw, selection, roomC, sun, beam, running } = props;
@@ -218,6 +228,7 @@ export function RoomScene(props: Props) {
                 <title>{`Window ${win.widthCm} × ${win.heightCm} cm. Drag to move it.`}</title>
               </polygon>
               <polyline className="frame" points={points([at(s.point(u + ww / 2, v)), at(s.point(u + ww / 2, v + wh))])} />
+              {props.windowsOpen && <polygon className="sash" points={points(openSash(s, u, v, ww, wh).map(at))} />}
             </g>
           );
         })}

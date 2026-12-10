@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import type { Project } from "../engine";
+import type { Project, Season } from "../engine";
 import type { HouseRepository } from "../storage/HouseRepository";
 import { exportFileName, projectFromJson, projectToJson } from "../storage/jsonTransfer";
 import { AdminPanel, adminEnabled } from "./components/AdminPanel";
 import { HouseMenu } from "./components/HouseMenu";
 import { Menu } from "./components/Menu";
+import { SeasonBar, SeasonDialog, type SeasonQuestion } from "./components/SeasonBar";
 import { HouseEditorPage } from "./pages/HouseEditorPage";
 import { ResultsPage } from "./pages/ResultsPage";
 import { RoomPage } from "./pages/RoomPage";
@@ -34,6 +35,7 @@ export function App({ repository }: { repository: HouseRepository }) {
   // After a change of house the numbers of the one before must not be shown.
   const simulation = background.simulation?.project.house.id === project.house.id ? background.simulation : null;
   const { pending } = background;
+  const [seasonQuestion, setSeasonQuestion] = useState<SeasonQuestion | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   /** Rooms, messages and undo belong to the house that was open before. */
@@ -64,6 +66,10 @@ export function App({ repository }: { repository: HouseRepository }) {
       setMessage({ kind: "error", text: `Could not import ${file.name}: ${shown}${more}` });
     }
   };
+
+  /** Shows another season; the first time the user is asked what changes. */
+  const showSeason = (season: Season) =>
+    project.seasons[season] ? dispatch({ type: "setSeason", season }) : setSeasonQuestion({ season });
 
   /** Makes a suggested change; the message offers to take it back. */
   const tryChange = (next: Project, what: string) => {
@@ -146,6 +152,9 @@ export function App({ repository }: { repository: HouseRepository }) {
         </div>
       )}
 
+      <SeasonBar project={project} dispatch={dispatch} onAsk={setSeasonQuestion} />
+      {seasonQuestion && <SeasonDialog project={project} question={seasonQuestion} dispatch={dispatch} onClose={() => setSeasonQuestion(null)} />}
+
       {adminEnabled() && (
         <AdminPanel key={project.house.id} project={project} onReplace={(next) => dispatch({ type: "replace", project: next })} onRandom={showRandom} />
       )}
@@ -155,6 +164,7 @@ export function App({ repository }: { repository: HouseRepository }) {
           <HouseEditorPage
             project={project}
             dispatch={dispatch}
+            onSeason={setSeasonQuestion}
             onOpenRoom={(id) => {
               setRoomId(id);
               setTab("room");
@@ -166,7 +176,7 @@ export function App({ repository }: { repository: HouseRepository }) {
         {tab === "tariff" && <TariffPage project={project} dispatch={dispatch} />}
         {tab === "results" &&
           (simulation ? (
-            <ResultsPage simulation={simulation} pending={pending} dispatch={dispatch} onTry={tryChange} />
+            <ResultsPage simulation={simulation} pending={pending} dispatch={dispatch} onTry={tryChange} onSeason={showSeason} />
           ) : (
             <p className="card calculating" role="status">
               Calculating your house…

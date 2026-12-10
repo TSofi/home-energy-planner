@@ -59,7 +59,8 @@ describe("standby power", () => {
 describe("empty house", () => {
   it("a house without floors uses nothing and costs nothing", () => {
     const empty: Project = {
-      schemaVersion: 6,
+      schemaVersion: 7,
+      seasons: {},
       house: houseOf(),
       tariff: { pricePerKWh: 0.3, currency: "EUR" },
       climate: climate(),

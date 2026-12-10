@@ -14,6 +14,7 @@ import {
   type Wall,
 } from "../engine";
 import { newDoor, newHeatSource, newWindow } from "./defaults";
+import { suggestedPlan } from "./seasons";
 import { addedFloor, newAppliance, newFloor, newProject, newRoom } from "./factories";
 import { allRooms, hasHeating, radiatorPowerW } from "./heating";
 
@@ -78,8 +79,6 @@ const HEATER_FOR: Record<RoomKind, ApplianceType> = {
   bedroom: "heater",
   living: "heater",
 };
-
-const isHot = (scenario: Scenario) => scenario === "summer" || scenario === "heatwave";
 
 /** Outside walls in random directions, most of them with a window that fits. */
 function randomWalls(kind: RoomKind, room: Room, random: Random): Wall[] {
@@ -146,11 +145,10 @@ export function fillTestData(project: Project, scenario: Scenario, seed: number)
         targetTempC: { garage: random.whole(5, 10), bathroom: random.whole(22, 24), bedroom: random.whole(17, 20), living: random.whole(20, 22) }[kind],
         appliances: room.appliances.map((a) =>
           isClimateAppliance(a.type) && a.type !== "wood_stove"
-            ? { ...a, thermostat: true, ...(a.type === "ac" && { acMode: isHot(scenario) ? ("cool" as const) : ("heat" as const) }) }
+            ? { ...a, thermostat: true, ...(a.type === "ac" && { acMode: "heat" as const }) }
             : a,
         ),
       };
-      if (isHot(scenario) && kind !== "garage") filled.targetTempC = Math.max(filled.targetTempC, 24);
       if (!hasHeating(filled)) {
         const type = HEATER_FOR[kind];
         filled.appliances.push({ ...newAppliance(type), ...(central && type !== "garage_heater" && { source: central }) });
@@ -158,7 +156,9 @@ export function fillTestData(project: Project, scenario: Scenario, seed: number)
       return fitRoom(filled);
     }),
   }));
-  return { ...project, climate, options: { sun: true, people: true }, house: { ...project.house, heatSources, floors } };
+  const next: Project = { ...project, climate, options: { sun: true, people: true }, seasons: {}, house: { ...project.house, heatSources, floors } };
+  // The house is used as most people do in this season.
+  return { ...next, seasons: { [climate.season]: suggestedPlan(next, climate.season, climate) } };
 }
 
 /** A complete random house: one to three storeys, a garage and appliances in every room. */

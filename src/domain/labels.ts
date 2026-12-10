@@ -1,4 +1,4 @@
-import type { Compass, DoorKind, GlassType, InsulationLevel, Season, ShadeType } from "../engine";
+import type { Compass, DoorKind, GlassType, InsulationLevel, Season, ShadeType, Shadow } from "../engine";
 
 /** Names of the choices, as they are shown to the user. */
 
@@ -13,6 +13,13 @@ export const COMPASS_LABELS: Record<Compass, string> = {
   SW: "South-west",
   W: "West",
   NW: "North-west",
+};
+
+export const SHADOW_LABELS: Record<Shadow, string> = {
+  none: "No shadow",
+  morning: "In the morning",
+  afternoon: "In the afternoon and evening",
+  most: "Most of the day",
 };
 
 export const SEASON_LABELS: Record<Season, string> = { winter: "Winter", spring: "Spring or autumn", summer: "Summer" };

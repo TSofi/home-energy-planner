@@ -7,7 +7,9 @@ import {
   HEAT_SOURCE_KINDS,
   INSULATION_LEVELS,
   SCHEMA_VERSION,
+  PANEL_PLACES,
   SEASONS,
+  SHADOWS,
   SHADE_TYPES,
   timeRangeProblem,
   isValidTime,
@@ -33,10 +35,11 @@ export const LOW_WALL_RANGE = { min: 0, max: 5 };
 export const POOL_RANGE = { min: 1, max: 50 };
 export const POOL_DEPTH_RANGE = { min: 0.3, max: 5 };
 export const WATER_RANGE = { min: 5, max: 42 };
-export const SOLAR_RANGE = { min: 0.1, max: 200 };
+export const SOLAR_RANGE = { min: 0, max: 200 };
 export const BATTERY_RANGE = { min: 0, max: 500 };
 export const FIRE_HOURS_RANGE = { min: 0.5, max: 24 };
 export const FIRE_WOOD_RANGE = { min: 0, max: 500 };
+export const COOL_RANGE = { min: 18, max: 32 };
 export const SETBACK_RANGE = { min: 0, max: 10 };
 export const TIMES_RANGE = { min: 0, max: 100 };
 export const PEOPLE_RANGE = { min: 0, max: 50 };
@@ -97,15 +100,32 @@ export function validateProject(data: unknown): ValidationResult {
   }
   if (data.schemaVersion !== SCHEMA_VERSION) fail("schemaVersion", `must be ${SCHEMA_VERSION}`);
 
-  const climate = data.climate;
-  if (!isObject(climate)) fail("climate", "is missing");
-  else {
-    for (const key of ["coldestC", "warmestC", "groundC"]) number(climate, key, "climate", OUTDOOR_RANGE);
+  const checkClimate = (climate: unknown, cp: string) => {
+    if (!isObject(climate)) return fail(cp, "is missing");
+    for (const key of ["coldestC", "warmestC", "groundC"]) number(climate, key, cp, OUTDOOR_RANGE);
     for (const key of ["warmFrom", "warmTo"]) {
-      if (typeof climate[key] !== "string" || !isValidTime(climate[key] as string)) fail(`climate.${key}`, "must be a time HH:MM");
+      if (typeof climate[key] !== "string" || !isValidTime(climate[key] as string)) fail(`${cp}.${key}`, "must be a time HH:MM");
     }
-    number(climate, "sunshineHours", "climate", SUNSHINE_RANGE);
-    oneOf(climate, "season", "climate", SEASONS);
+    number(climate, "sunshineHours", cp, SUNSHINE_RANGE);
+    oneOf(climate, "season", cp, SEASONS);
+  };
+  checkClimate(data.climate, "climate");
+
+  const seasons = data.seasons;
+  if (!isObject(seasons)) fail("seasons", "is missing");
+  else {
+    for (const [season, plan] of Object.entries(seasons)) {
+      const pp = `seasons.${season}`;
+      if (!SEASONS.includes(season as never)) fail(pp, "is not a season");
+      else if (!isObject(plan)) fail(pp, "must be an object");
+      else {
+        checkClimate(plan.climate, `${pp}.climate`);
+        if (isObject(plan.climate) && plan.climate.season !== season) fail(`${pp}.climate.season`, `must be ${season}`);
+        for (const key of ["heating", "stoves", "airing", "outdoorPool"]) bool(plan, key, pp);
+        oneOf(plan, "ac", pp, ["asSet", "heat", "cool", "off"]);
+        number(plan, "coolToC", pp, COOL_RANGE);
+      }
+    }
   }
 
   if (!isObject(data.options)) fail("options", "is missing");
@@ -139,9 +159,18 @@ export function validateProject(data: unknown): ValidationResult {
       bool(electricity, "grid", "house.electricity");
       const solar = electricity.solar;
       if (isObject(solar)) {
-        number(solar, "peakKW", "house.electricity.solar", SOLAR_RANGE);
-        oneOf(solar, "faces", "house.electricity.solar", COMPASS);
-        number(solar, "tiltDeg", "house.electricity.solar", { min: 0, max: 90 });
+        list(solar, "groups", "house.electricity.solar").forEach((group, g) => {
+          const gp = `house.electricity.solar.groups[${g}]`;
+          if (!isObject(group)) return fail(gp, "must be an object");
+          uniqueId(group, gp);
+          text(group, "name", gp);
+          oneOf(group, "place", gp, PANEL_PLACES);
+          number(group, "peakKW", gp, SOLAR_RANGE);
+          oneOf(group, "faces", gp, COMPASS);
+          number(group, "tiltDeg", gp, { min: 0, max: 90 });
+          oneOf(group, "shadow", gp, SHADOWS);
+          if (group.areaM2 !== null) number(group, "areaM2", gp, { min: 0 });
+        });
         number(solar, "batteryKWh", "house.electricity.solar", BATTERY_RANGE);
         if (solar.sellPrice !== null) number(solar, "sellPrice", "house.electricity.solar", { min: 0 });
       } else if (solar !== null) fail("house.electricity.solar", "must be an object or null");

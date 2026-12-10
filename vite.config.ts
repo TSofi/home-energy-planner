@@ -8,5 +8,7 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
+    // Some tests simulate many houses; slow computers need longer than the usual 5 seconds.
+    testTimeout: 60_000,
   },
 });

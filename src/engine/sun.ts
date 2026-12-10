@@ -1,6 +1,6 @@
 import { boxAreaM2, roomSurfaces } from "./geometry";
 import { MINUTES_PER_DAY } from "./time";
-import { COMPASS, type Climate, type Compass, type GlassType, type Room, type Season, type ShadeType, type SolarPanels } from "./types";
+import { COMPASS, type Climate, type Compass, type GlassType, type Room, type Season, type ShadeType, type PanelGroup, type Shadow, type SolarPanels } from "./types";
 
 /**
  * Where the sun stands and how much heat it brings. Standard formulas for a
@@ -101,14 +101,37 @@ const SOLAR_SYSTEM_YIELD = 0.86;
 const LOSS_PER_DEGREE = 0.004;
 const HEATING_BY_SUN = 0.03;
 
-/** Electric power of solar panels for every minute, in watts. `airC` is the outdoor temperature per minute. */
-export function solarPower(panels: Pick<SolarPanels, "peakKW" | "faces" | "tiltDeg">, day: SunMinute[], airC: ArrayLike<number>): number[] {
-  const azimuth = compassDegrees(panels.faces);
+/** Share of the direct sun that still comes through trees. */
+const THROUGH_TREES = 0.2;
+/** Trees and houses only hide the sun while it is lower than this. */
+const SHADOW_HEIGHT_DEG = 45;
+
+/** The light at a place where something stands in the way at some times. */
+export function inShadow(sun: SunMinute, shadow: Shadow): SunMinute {
+  if (shadow === "none" || sun.beam <= 0) return sun;
+  const hidden = shadow === "most" || (sun.elevation < SHADOW_HEIGHT_DEG && (shadow === "morning") === sun.azimuth < 180);
+  if (!hidden) return sun;
+  const beam = sun.beam * THROUGH_TREES;
+  return { ...sun, beam, horizontal: sun.horizontal - (sun.beam - beam) * Math.sin(sun.elevation * RAD) };
+}
+
+/** Electric power of one group of panels for every minute, in watts. `airC` is the outdoor temperature per minute. */
+export function groupPower(group: Pick<PanelGroup, "peakKW" | "faces" | "tiltDeg" | "shadow">, day: SunMinute[], airC: ArrayLike<number>): number[] {
+  const azimuth = compassDegrees(group.faces);
   return day.map((sun, minute) => {
-    const light = onSurface(sun, azimuth, panels.tiltDeg);
+    const light = onSurface(inShadow(sun, group.shadow), azimuth, group.tiltDeg);
     const panelC = airC[minute] + HEATING_BY_SUN * light;
-    return panels.peakKW * light * SOLAR_SYSTEM_YIELD * (1 - LOSS_PER_DEGREE * (panelC - 25));
+    return group.peakKW * light * SOLAR_SYSTEM_YIELD * (1 - LOSS_PER_DEGREE * (panelC - 25));
   });
+}
+
+/** Electric power of all panels of the house for every minute, in watts. */
+export function solarPower(panels: SolarPanels, day: SunMinute[], airC: ArrayLike<number>): number[] {
+  const total = new Array<number>(day.length).fill(0);
+  for (const group of panels.groups) {
+    if (group.peakKW > 0) groupPower(group, day, airC).forEach((w, m) => (total[m] += w));
+  }
+  return total;
 }
 
 /** Heat through 1 m² of window per degree of difference (U-value, with frame), W/(m²·K). */

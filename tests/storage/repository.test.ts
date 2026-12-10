@@ -108,7 +108,7 @@ describe("a saved house is never lost", () => {
     const repo = createLocalStorageRepository(storage);
     await repo.save((await repo.load(id))!);
     expect(storage.data.get(houseKey(id) + BACKUP_SUFFIX)).toBe(raw);
-    expect((await repo.load(id))!.schemaVersion).toBe(6);
+    expect((await repo.load(id))!.schemaVersion).toBe(7);
   });
 
   it("one unreadable house does not stop the others, and is not changed", async () => {

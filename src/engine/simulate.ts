@@ -3,6 +3,7 @@ import { outdoorCurve } from "./climate";
 import { DEFAULT_DAYS_PER_MONTH, wattMinutesToKWh } from "./cost";
 import { energyPerWatt, fuelCost, hasElectricity, missesFuel, needsElectricity, solarOnly, sourceOf, unitKWh } from "./fuels";
 import { availableCoolW, availableHeatW, heatDemandW, simulateHouseDay, wantedLimits, type PlaceEffects } from "./heat";
+import { currentPlan, withSeason } from "./season";
 import { fireDays, withFires } from "./stove";
 import { sunDay } from "./sun";
 import { MINUTES_PER_DAY } from "./time";
@@ -43,9 +44,9 @@ export const GARDEN_ID = "garden";
  */
 export function simulateDay(project: Project, options: SimulationOptions = {}): DayResult {
   const daysPerMonth = options.daysPerMonth ?? DEFAULT_DAYS_PER_MONTH;
-  const house = withSmartHeating(project.house);
+  const house = withSmartHeating(withSeason(project.house, currentPlan(project)));
   const day = simulateOneDay(project, withFires(house), options.places);
-  const kinds = fireDays(project.house);
+  const kinds = fireDays(house);
   const others = kinds.slice(1).map((kind) => ({ days: kind.days, result: simulateOneDay(project, withFires(house, kind.isLit), options.places) }));
   const share = daysPerMonth / 7;
   /** Cost of a month from the cost on each kind of day. */
@@ -78,9 +79,11 @@ const withSmartHeating = (house: House): House =>
 /** One day of a house whose stoves are already turned into power and time. Monthly costs are filled in by simulateDay. */
 function simulateOneDay(project: Project, house: House, places?: PlaceEffects): DayResult {
   const { tariff, climate, options: include } = project;
+  const plan = currentPlan(project);
 
   const outsideC = outdoorCurve(climate);
-  const day = simulateHouseDay(house, outsideC, climate.groundC, { light: sunDay(climate), sunInRooms: include.sun, people: include.people, places });
+  const day = simulateHouseDay(house, outsideC, climate.groundC, { light: sunDay(climate), sunInRooms: include.sun, people: include.people, places, season: plan });
+  const meanOutsideC = outsideC.reduce((a, b) => a + b, 0) / outsideC.length;
   const demand = heatDemandW(house, Math.min(...outsideC), climate.groundC);
 
   const totalW = sumSeries([...day.electricW.values()]);
@@ -150,7 +153,7 @@ function simulateOneDay(project: Project, house: House, places?: PlaceEffects): 
     for (const room of floor.rooms) {
       const sum = addAppliances(room.appliances, room.id, floor.id);
       const tempC = day.tempC.get(room.id)!;
-      const limits = wantedLimits(room, house);
+      const limits = wantedLimits(room, house, plan, meanOutsideC);
       rooms.push({
         id: room.id,
         name: room.name,

@@ -1,16 +1,24 @@
 import { useMemo } from "react";
-import { SEASONS, daylightHours, outdoorCurve, type Climate, type Season } from "../../engine";
+import { daylightHours, outdoorCurve, type Climate } from "../../engine";
+import { seasonOf, withTemperatures } from "../../domain/seasons";
 import { OUTDOOR_RANGE, SUNSHINE_RANGE } from "../../domain/validate";
 import { SEASON_LABELS } from "../glossary";
 import type { ProjectAction } from "../state/projectReducer";
 import { NumberField } from "./fields";
-import { Select } from "./Select";
+import type { SeasonQuestion } from "./SeasonBar";
 
 const W = 320;
 const H = 84;
 
-/** The weather of the day: four fields, and a small picture of what the app makes of them. */
-export function WeatherCard({ climate, dispatch }: { climate: Climate; dispatch: (action: ProjectAction) => void }) {
+/** The weather of the day: three fields, and a small picture of what the app makes of them. */
+interface Props {
+  climate: Climate;
+  dispatch: (action: ProjectAction) => void;
+  onAsk: (question: SeasonQuestion) => void;
+}
+
+export function WeatherCard({ climate, dispatch, onAsk }: Props) {
+  const looksLike = seasonOf(climate);
   const set = (patch: Partial<Climate>) => dispatch({ type: "setClimate", patch });
   const curve = useMemo(() => outdoorCurve(climate), [climate]);
   const low = Math.min(climate.coldestC, climate.warmestC);
@@ -22,7 +30,7 @@ export function WeatherCard({ climate, dispatch }: { climate: Climate; dispatch:
 
   return (
     <section className="card">
-      <h2>Weather</h2>
+      <h2>Weather in {SEASON_LABELS[climate.season].toLowerCase()}</h2>
       <div className="weather">
         <div className="climate-fields">
           <NumberField label="At night" info="outdoorTemp" unit="°C" value={climate.coldestC} {...OUTDOOR_RANGE} onChange={(coldestC) => set({ coldestC })} />
@@ -35,7 +43,6 @@ export function WeatherCard({ climate, dispatch }: { climate: Climate; dispatch:
             {...SUNSHINE_RANGE}
             onChange={(sunshineHours) => set({ sunshineHours })}
           />
-          <Select label="Time of year" info="season" value={climate.season} options={SEASONS} labels={SEASON_LABELS} onChange={(season: Season) => set({ season })} />
         </div>
         <figure className="weather-curve">
           <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Outdoor temperature over the day">
@@ -57,6 +64,16 @@ export function WeatherCard({ climate, dispatch }: { climate: Climate; dispatch:
           </svg>
         </figure>
       </div>
+      {looksLike !== climate.season && (
+        <p className="season-hint">
+          <span>
+            These temperatures look like <b>{SEASON_LABELS[looksLike].toLowerCase()}</b>, but the house is used as in {SEASON_LABELS[climate.season].toLowerCase()}.
+          </span>
+          <button type="button" className="button secondary small-button" onClick={() => onAsk({ season: looksLike, climate: withTemperatures(looksLike, climate) })}>
+            Change the house to {SEASON_LABELS[looksLike].toLowerCase()}
+          </button>
+        </p>
+      )}
       {climate.coldestC > climate.warmestC && <p className="warning small">The night is warmer than the day.</p>}
       {climate.sunshineHours > daylightHours(climate.season) && (
         <p className="muted small">

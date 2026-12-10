@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fireDays, fireHeatW, simulateDay, withFires, type Appliance, type Fire, type HeatSource, type Project } from "../../src/engine";
+import { newSolarPanels } from "../../src/domain/defaults";
 import { newAppliance } from "../../src/domain/factories";
 import { appliance, climate, houseOf, project, squareRoom } from "./helpers";
 
@@ -57,7 +58,7 @@ describe("wood stove", () => {
 describe("selling solar power", () => {
   const base = (sellPrice: number | null, grid = true): Project => {
     const p = heated([]);
-    return { ...p, house: { ...p.house, electricity: { grid, solar: { peakKW: 3, faces: "S", tiltDeg: 35, batteryKWh: 0, sellPrice } } }, climate: climate({ sunshineHours: 8 }) };
+    return { ...p, house: { ...p.house, electricity: { grid, solar: { ...newSolarPanels({ peakKW: 3 }), sellPrice } } }, climate: climate({ sunshineHours: 8 }) };
   };
   it("pays for exactly the unused part, and only with a grid", () => {
     const sold = simulateDay(base(0.1));

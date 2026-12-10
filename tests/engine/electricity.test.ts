@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { DAY_END, DAY_START, operation, outdoorCurve, simulateDay, simulateHouseDay, sunDay, type Appliance, type Project, type SolarPanels } from "../../src/engine";
+import { DAY_END, DAY_START, operation, outdoorCurve, simulateDay, simulateHouseDay, sunDay, type Appliance, type Project, type PanelGroup, type SolarPanels } from "../../src/engine";
 import { glampingSite } from "../../src/domain/testData";
+import { newPanelGroup } from "../../src/domain/defaults";
 import { newAppliance } from "../../src/domain/factories";
 import { validateProject } from "../../src/domain/validate";
 import { appliance, climate, project, squareRoom } from "./helpers";
 
 const ALL_DAY = [{ start: "00:00", end: "24:00" }];
-const PANELS: SolarPanels = { peakKW: 4, faces: "S", tiltDeg: 35, batteryKWh: 0, sellPrice: null };
+const panels = (patch: Partial<PanelGroup> = {}, batteryKWh = 0): SolarPanels => ({ groups: [newPanelGroup({ peakKW: 4, ...patch })], batteryKWh, sellPrice: null });
+const PANELS = panels();
 const sum = (w: number[]) => w.reduce((a, b) => a + b, 0) / 60_000;
 
 function house(appliances: Appliance[], grid: boolean, solar: SolarPanels | null, patch = {}): Project {
@@ -23,7 +25,7 @@ const heater = (patch: Partial<Appliance> = {}): Appliance => ({ ...appliance(20
 describe("solar panels", () => {
   it("give a typical amount: about 4-7 kWh per kW on a clear summer day, 1.5-4 in winter", () => {
     const perKW = (season: "summer" | "winter") =>
-      simulateDay(house([], true, { ...PANELS, peakKW: 1 }, { season, sunshineHours: 24 })).solarKWh;
+      simulateDay(house([], true, panels({ peakKW: 1 }), { season, sunshineHours: 24 })).solarKWh;
     expect(perKW("summer")).toBeGreaterThan(4);
     expect(perKW("summer")).toBeLessThan(7);
     expect(perKW("winter")).toBeGreaterThan(1.5);
@@ -31,7 +33,7 @@ describe("solar panels", () => {
   });
 
   it("panels facing south give more than north", () => {
-    const kWh = (faces: SolarPanels["faces"]) => simulateDay(house([], true, { ...PANELS, faces })).solarKWh;
+    const kWh = (faces: PanelGroup["faces"]) => simulateDay(house([], true, panels({ faces }))).solarKWh;
     expect(kWh("S")).toBeGreaterThan(1.5 * kWh("N"));
   });
 

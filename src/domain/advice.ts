@@ -6,6 +6,9 @@ import {
   roomArea,
   sourcesFor,
   type Appliance,
+  type Compass,
+  type SeasonPlan,
+  currentPlan,
   type DayResult,
   type DoorKind,
   type GlassType,
@@ -14,6 +17,7 @@ import {
   type Project,
   type Room,
   type RoomResult,
+  type SolarPanels,
 } from "../engine";
 import { SOURCE_LABELS } from "./catalog";
 import { comfortLimit, comfortOf, discomfort, isComfortable, type Comfort } from "./comfort";
@@ -22,7 +26,8 @@ import { newAppliance } from "./factories";
 import { allRooms, mapProjectRooms, radiatorPowerW } from "./heating";
 import { COMPASS_LABELS, DOOR_LABELS, GLASS_LABELS, INSULATION_LABELS } from "./labels";
 import { simulateHouse } from "./simulateHouse";
-import { bestDirection, bestRoofPlace, solarShare } from "./solarPlaces";
+import { inSeason, plainPlan, seasonOf, suggestedPlan } from "./seasons";
+import { BEST, bestRoofPlace, distribute, placeShare, ratingOf, solarShare, spaceKW, totalKW } from "./solarPlaces";
 
 /**
  * Looks at a simulated house, says what is good and what is not, and tries out
@@ -67,7 +72,12 @@ interface HotReason {
   sun: boolean;
   /** It is so warm outside that the room cannot get rid of its heat. */
   weather: boolean;
+  /** Not a really hot day, so a strong object in the room is named first. */
+  mildDay: boolean;
 }
+
+/** On such a day it is hot in every house without cooling. */
+const HOT_DAY_C = 30;
 
 /** Looks at the three hours before the hottest moment. */
 function hotReason(result: DayResult, room: RoomResult): HotReason {
@@ -84,6 +94,7 @@ function hotReason(result: DayResult, room: RoomResult): HotReason {
     object: objects[0] && objects[0].watts > 0.4 * all ? objects[0] : null,
     sun: sun > 0.3 * all,
     weather: Math.max(...result.outsideC) >= targetTempC - 2,
+    mildDay: Math.max(...result.outsideC) < HOT_DAY_C,
   };
 }
 
@@ -107,12 +118,14 @@ const POOR_LOSS = 2.6;
 function hotNames(result: DayResult, hot: RoomResult[]): string {
   return names(
     hot.map((room) => {
-      const { object, sun, weather } = hotReason(result, room);
-      const reason = object && !weather ? `because of: ${object.name}` : sun ? "because of the sun" : weather ? "because of the weather" : "";
+      const { object, sun, weather, mildDay } = hotReason(result, room);
+      const reason = object && (!weather || mildDay) ? `because of: ${object.name}` : sun ? "because of the sun" : weather ? "because of the weather" : "";
       return { name: `${room.name} (${Math.round(room.heat.maxC)} °C${reason && `, ${reason}`})` };
     }),
   );
 }
+
+const lowerCompass = (c: Compass) => COMPASS_LABELS[c].toLowerCase();
 
 export function judge(project: Project, result: DayResult): Verdict[] {
   const verdicts: Verdict[] = [];
@@ -172,16 +185,19 @@ export function judge(project: Project, result: DayResult): Verdict[] {
           : `${Math.round(unused * 100)}% of the solar power is ${solar.sellPrice !== null ? "sold" : "not used"}.`,
     });
   }
-  if (solar) {
-    const share = solarShare(solar, project.climate);
-    const best = bestDirection("year", project.climate);
+  if (solar && totalKW(solar) > 0) {
+    const share = solarShare(solar);
+    const rating = ratingOf(share);
+    const shaded = solar.groups.filter((g) => g.peakKW > 0 && g.shadow !== "none");
     verdicts.push({
       topic: "panels",
-      grade: share >= 0.93 ? "good" : share >= 0.75 ? "fair" : "poor",
+      grade: rating === "very good" ? "good" : rating === "good" ? "fair" : "poor",
       text:
-        share >= 0.93
-          ? "The solar panels stand in a good direction and slope."
-          : `The solar panels face ${COMPASS_LABELS[solar.faces].toLowerCase()} at ${solar.tiltDeg}° and give ${Math.round(share * 100)}% of what they could in a year. The best is ${COMPASS_LABELS[best.faces].toLowerCase()} at ${best.tiltDeg}°.`,
+        rating === "very good"
+          ? "The solar panels stand in very good places."
+          : `The solar panels give ${Math.round(share * 100)}% of what they could in a perfect place (${lowerCompass(BEST.faces)}, ${BEST.tiltDeg}°, no shadow).${
+              shaded.length > 0 ? ` There is shadow at: ${names(shaded)}.` : ""
+            }`,
     });
   }
   return verdicts;
@@ -280,10 +296,36 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
   const only = (list: Room[]) => new Set(list.map((r) => r.id));
   const ideas: Idea[] = [];
 
+  const plan = currentPlan(project);
+  const withPlan = (patch: Partial<SeasonPlan>) => (p: Project): Project => {
+    const { season } = p.climate;
+    return { ...p, seasons: { ...p.seasons, [season]: { ...(p.seasons[season] ?? plainPlan(p.climate)), ...patch } } };
+  };
+
+  // --- Season --------------------------------------------------------------
+  if (!plan && seasonOf(project.climate) === "summer") {
+    ideas.push({
+      id: "summer",
+      title: "Use the house as people do in summer",
+      why: "Heating off, stoves cold, windows open when it is cooler outside. You can change every point with the season buttons at the top.",
+      now: "The house is used as in winter",
+      change: (p) => inSeason(p, "summer", suggestedPlan(p, "summer", { ...p.climate, season: "summer" }), true),
+    });
+  }
+
   // --- Comfort -------------------------------------------------------------
   const cold = withComfort("noHeating", "weakHeating", "shortHeating");
   const source = house.heatSources.find((s) => CENTRAL.includes(s.kind))?.kind;
   const canHaveRadiator = source !== undefined || hasElectricity(house);
+  if (cold.length > 0 && plan && !plan.heating) {
+    ideas.push({
+      id: "heating-on",
+      title: "Turn the heating on",
+      why: `It gets too cold without it: ${names(cold)}.`,
+      now: "The heating is off in this season",
+      change: withPlan({ heating: true }),
+    });
+  }
   const needRadiator = cold.filter((r) => !r.appliances.some(isPlainHeater));
   if (needRadiator.length > 0 && canHaveRadiator) {
     const ids = only(needRadiator);
@@ -359,6 +401,17 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
     }
   }
 
+  const nightsCool = Math.min(...result.outsideC) < 24;
+  if (hot.length > 0 && !plan?.airing && nightsCool) {
+    ideas.push({
+      id: "airing",
+      title: "Open the windows when it is cooler outside",
+      why: "In the evening and at night the cool air takes the heat of the day out of the rooms. It costs nothing.",
+      now: "The windows stay closed",
+      change: withPlan({ airing: true }),
+    });
+  }
+
   const sunny = hot.filter((h) => h.reason.sun).map((h) => h.room);
   const unshaded = sunny.filter((r) => r.walls.some((w) => w.windows.some((x) => x.shade !== "outside")));
   if (unshaded.length > 0 && project.options.sun) {
@@ -384,7 +437,7 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
       title: `Put an air conditioner in ${names(uncooled)}`,
       why: "It holds the wanted temperature also on the hottest days.",
       change: (p) =>
-        mapProjectRooms(p, (room) =>
+        mapProjectRooms(plan && plan.ac !== "asSet" ? withPlan({ ac: "cool" })(p) : p, (room) =>
           ids.has(room.id)
             ? {
                 ...room,
@@ -460,8 +513,10 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
         })),
     });
   }
+  // Savings of the heating only matter in a season in which it is on.
+  const heatingOn = plan?.heating ?? true;
   const noThermostat = rooms.filter((r) => r.appliances.some((a) => isPlainHeater(a) && !a.thermostat));
-  if (noThermostat.length > 0) {
+  if (heatingOn && noThermostat.length > 0) {
     ideas.push({
       id: "thermostat",
       title: `Use a thermostat in ${names(noThermostat)}`,
@@ -471,7 +526,7 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
     });
   }
   const used = rooms.filter((r) => r.people.adults + r.people.children > 0 && r.appliances.some(isPlainHeater));
-  if (!house.smartHeating && used.length > 0) {
+  if (heatingOn && !house.smartHeating && used.length > 0) {
     ideas.push({
       id: "smart",
       title: "Install a smart heating control",
@@ -480,7 +535,7 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
       change: (p) => ({ ...p, house: { ...p.house, smartHeating: { setbackC: SMART_SETBACK_C } } }),
     });
   }
-  if (rooms.some((r) => r.targetTempC >= 20 && r.appliances.some(isPlainHeater))) {
+  if (heatingOn && rooms.some((r) => r.targetTempC >= 20 && r.appliances.some(isPlainHeater))) {
     ideas.push({
       id: "cooler",
       title: "Keep the warm rooms 1 °C cooler",
@@ -489,7 +544,7 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
       change: (p) => mapProjectRooms(p, (room) => (room.targetTempC >= 20 ? { ...room, targetTempC: room.targetTempC - 1 } : room)),
     });
   }
-  if (hasElectricity(house) && rooms.some((r) => r.appliances.some((a) => isRadiator(a) && a.source !== "heat_pump" && a.source !== "solar"))) {
+  if (heatingOn && hasElectricity(house) && rooms.some((r) => r.appliances.some((a) => isRadiator(a) && a.source !== "heat_pump" && a.source !== "solar"))) {
     ideas.push({
       id: "heat-pump",
       title: "Heat with a heat pump",
@@ -520,33 +575,59 @@ export function ideasFor(project: Project, result: DayResult): Idea[] {
       },
     });
   }
+  const setSolar = (change: (solar: SolarPanels) => SolarPanels) => (p: Project): Project => ({
+    ...p,
+    house: { ...p.house, electricity: { ...p.house.electricity, solar: change(p.house.electricity.solar!) } },
+  });
   if (house.electricity.grid && !house.electricity.solar && result.totalKWh > 3) {
-    const place = bestRoofPlace(house, project.climate);
-    const peakKW = Math.min(5, Math.max(0.5, place.maxKW ?? 5));
+    const place = bestRoofPlace(house);
+    const peakKW = Math.min(5, Math.max(0.5, spaceKW(place) ?? 5));
     ideas.push({
       id: "solar",
-      title: `Put ${peakKW} kW of solar panels on the roof side facing ${COMPASS_LABELS[place.faces].toLowerCase()}`,
+      title: `Put ${peakKW} kW of solar panels on the roof side facing ${lowerCompass(place.faces)}`,
       why: "The house uses their power first and buys less. In summer they give much more than in winter.",
       now: "No solar panels",
-      change: (p) => ({
-        ...p,
-        house: { ...p.house, electricity: { ...p.house.electricity, solar: { ...newSolarPanels(), peakKW, faces: place.faces, tiltDeg: place.tiltDeg } } },
-      }),
+      change: (p) => ({ ...p, house: { ...p.house, electricity: { ...p.house.electricity, solar: newSolarPanels({ ...place, peakKW }) } } }),
     });
   }
   const solar = house.electricity.solar;
-  if (solar && solarShare(solar, project.climate) < 0.93) {
-    const best = bestDirection("year", project.climate);
-    ideas.push({
-      id: "turn-panels",
-      title: `Turn the solar panels to ${COMPASS_LABELS[best.faces].toLowerCase()}, ${best.tiltDeg}°`,
-      why: "There they get the most sun over the year. If the roof does not allow it, see “Find the best place” in the House tab.",
-      now: `${COMPASS_LABELS[solar.faces]}, ${solar.tiltDeg}°`,
-      change: (p) => ({
-        ...p,
-        house: { ...p.house, electricity: { ...p.house.electricity, solar: { ...p.house.electricity.solar!, faces: best.faces, tiltDeg: best.tiltDeg } } },
-      }),
-    });
+  if (solar) {
+    const power = totalKW(solar);
+    const better = distribute(solar.groups, power);
+    if (power > 0 && solarShare({ groups: better }) > solarShare(solar) + 0.05) {
+      ideas.push({
+        id: "move-panels",
+        title: `Use the better places for your panels: ${names(better.filter((g) => g.peakKW > 0))}`,
+        why: "The same panels give more there.",
+        now: solar.groups.filter((g) => g.peakKW > 0).map((g) => `${g.peakKW} kW on ${g.name}`).join("; "),
+        change: setSolar((x) => ({ ...x, groups: better })),
+      });
+    }
+    const free = solar.groups
+      .filter((g) => placeShare(g) >= 0.72)
+      .map((g) => ({ ...g, free: Math.round(((spaceKW(g) ?? 0) - g.peakKW) * 10) / 10 }))
+      .filter((g) => g.free >= 1);
+    if (free.length > 0 && result.gridKWh > 3 && result.solarUnusedKWh < 0.3 * result.solarKWh) {
+      const ids = new Map(free.map((g) => [g.id, g.free]));
+      ideas.push({
+        id: "more-panels",
+        title: `Add more solar panels: ${free.map((g) => `${g.free} kW on ${g.name}`).join(", ")}`,
+        why: "There is free space in good places, and the house still buys electricity.",
+        now: `${power} kW`,
+        change: setSolar((x) => ({ ...x, groups: x.groups.map((g) => ({ ...g, peakKW: g.peakKW + (ids.get(g.id) ?? 0) })) })),
+      });
+    }
+    const turn = solar.groups.filter((g) => (g.place === "garden" || g.place === "flat") && g.peakKW > 0 && placeShare({ ...g, ...BEST }) > placeShare(g) + 0.05);
+    if (turn.length > 0) {
+      const ids = new Set(turn.map((g) => g.id));
+      ideas.push({
+        id: "turn-panels",
+        title: `Turn the solar panels to ${lowerCompass(BEST.faces)}, ${BEST.tiltDeg}°: ${names(turn)}`,
+        why: "On stands they can face any direction, and there they get the most sun over the year.",
+        now: turn.map((g) => `${g.name}: ${lowerCompass(g.faces)}, ${g.tiltDeg}°`).join("; "),
+        change: setSolar((x) => ({ ...x, groups: x.groups.map((g) => (ids.has(g.id) ? { ...g, faces: BEST.faces, tiltDeg: BEST.tiltDeg } : g)) })),
+      });
+    }
   }
   if (solar) {
     const extra = batteryFor(result);

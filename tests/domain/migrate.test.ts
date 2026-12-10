@@ -13,12 +13,14 @@ import v3 from "../fixtures/project-v3.json";
 import v4 from "../fixtures/project-v4.json";
 // The version 5 example house with a wood stove.
 import v5 from "../fixtures/project-v5.json";
+// The version 6 example house with solar panels, a battery, sold power and smart heating.
+import v6 from "../fixtures/project-v6.json";
 
 describe("houses saved by version 1", () => {
   it("import with everything the user entered, plus default heat values", () => {
     const result = projectFromJson(JSON.stringify(v1));
     if (!result.ok) throw new Error(result.errors.join("\n"));
-    expect(result.project.schemaVersion).toBe(6);
+    expect(result.project.schemaVersion).toBe(7);
     expect(result.project.tariff).toEqual(v1.tariff);
     expect(result.project.climate).toMatchObject({ coldestC: 0, warmestC: 8, groundC: 10 });
     result.project.house.floors.forEach((floor, f) =>
@@ -174,5 +176,19 @@ describe("houses saved by version 5", () => {
     expect(day.dailyCost).toBeCloseTo(9.957752620071824, 6);
     expect(day.monthlyCost).toBeCloseTo(298.41663001574534, 6);
     expect(day.fuels.map((f) => f.kWh)).toEqual([expect.closeTo(16.619426734596082, 6), expect.closeTo(24.6, 6)]);
+  });
+});
+
+describe("houses saved by version 6", () => {
+  it("give the same results; the panels become one group on the roof", () => {
+    const result = projectFromJson(JSON.stringify(v6));
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    expect(result.project.house.electricity.solar).toMatchObject({ batteryKWh: 3, sellPrice: 0.08, groups: [{ peakKW: 4, faces: "SE", tiltDeg: 30, shadow: "none" }] });
+    expect(result.project.seasons).toEqual({});
+    const day = simulateDay(result.project);
+    // Recorded from the version 6 engine.
+    expect(day.totalKWh).toBeCloseTo(27.020595794541475, 6);
+    expect(day.monthlyCost).toBeCloseTo(242.30332085595037, 6);
+    expect(day.solarKWh).toBeCloseTo(4.994085630545009, 6);
   });
 });

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RoomGains, RoomHeatResult } from "../../src/engine";
 import { comfortText } from "../../src/ui/components/HeatResults";
 
-const gains: RoomGains = { heatersW: [], appliancesW: [], peopleW: [], sunW: [], poolW: [] };
+const gains: RoomGains = { heatersW: [], appliancesW: [], peopleW: [], sunW: [], poolW: [], airingW: [] };
 
 /** A room that has its lowest and its highest temperature in one minute each. */
 const heat = (patch: Partial<RoomHeatResult>) => {

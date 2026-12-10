@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { byBenefit, ideasFor, tryIdea, type Advice } from "../../domain/advice";
+import { compareSeasons } from "../../domain/seasonCompare";
 import { simulateHouse } from "../../domain/simulateHouse";
 import type { Reply, Request } from "./protocol";
 
@@ -8,6 +9,7 @@ const post = (reply: Reply) => self.postMessage(reply);
 
 self.onmessage = ({ data }: MessageEvent<Request>) => {
   if (data.job === "simulate") return post({ id: data.id, job: "simulate", result: simulateHouse(data.project) });
+  if (data.job === "seasons") return post({ id: data.id, job: "seasons", seasons: compareSeasons(data.project) });
 
   const ideas = ideasFor(data.project, data.result);
   const advice: Advice[] = [];

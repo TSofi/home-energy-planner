@@ -1,4 +1,4 @@
-import { FUEL_UNITS, type Climate, type Door, type DoorKind, type HeatSource, type HeatSourceKind, type Fire, type ModelOptions, type People, type Pool, type RoomWindow, type SolarPanels } from "../engine";
+import { FUEL_UNITS, type Climate, type Door, type DoorKind, type HeatSource, type HeatSourceKind, type Fire, type ModelOptions, type PanelGroup, type People, type Pool, type RoomWindow, type SolarPanels } from "../engine";
 import { newId } from "./ids";
 
 /** Starting values where the user has not entered anything yet. */
@@ -40,7 +40,19 @@ export function newDoor(kind: DoorKind = "inside", patch: Partial<Door> = {}): D
   return { id: newId(), kind, widthCm, heightCm, fromLeftCm: 30, ...patch };
 }
 
-export const newSolarPanels = (): SolarPanels => ({ peakKW: 5, faces: "S", tiltDeg: 35, batteryKWh: 0, sellPrice: null });
+export const newPanelGroup = (patch: Partial<PanelGroup> = {}): PanelGroup => ({
+  id: newId(),
+  place: "roof",
+  name: "Roof",
+  peakKW: 5,
+  faces: "S",
+  tiltDeg: 35,
+  shadow: "none",
+  areaM2: null,
+  ...patch,
+});
+
+export const newSolarPanels = (group: Partial<PanelGroup> = {}): SolarPanels => ({ groups: [newPanelGroup(group)], batteryKWh: 0, sellPrice: null });
 
 export const newFire = (): Fire => ({ start: "17:00", hours: 5, woodKg: 6, daysPerWeek: 3 });
 

@@ -112,5 +112,6 @@ export function newProject(): Project {
     tariff: { pricePerKWh: DEFAULT_PRICE_PER_KWH, currency: "EUR" },
     climate: { ...DEFAULT_CLIMATE },
     options: { ...DEFAULT_OPTIONS },
+    seasons: {},
   };
 }
